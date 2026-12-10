@@ -43,9 +43,6 @@ local({
     ))
 })
 
-# Report the packages that were loaded
-cat("Packages loaded successfully:\n", paste(package_list, collapse = ", "), "\n")
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Local project folders
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -97,3 +94,10 @@ if (dir.exists(.dir[["mac"]])) {
 
 # Keep later reads and saves inside this project
 setwd(.dir[["project"]])
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# End of script // Confirm that it completed successfully
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+cat("set-pckgs-dirs.R completed successfully:.\n",
+    "\u2713 Packages loaded successfully:\n", paste(package_list, collapse = ", "), "\n",
+    "\u2713 Directory environment set up successfully.\n")
