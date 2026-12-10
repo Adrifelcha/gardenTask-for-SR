@@ -96,8 +96,20 @@ if (dir.exists(.dir[["mac"]])) {
 setwd(.dir[["project"]])
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Custom functions
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Source every R file stored in src/functions
+function_files <- list.files(.dir[["functions"]], pattern = "\\.R$", full.names = TRUE)
+for(function_file in function_files){ 
+        source(function_file)
+    }
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # End of script // Confirm that it completed successfully
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 cat("set-pckgs-dirs.R completed successfully:.\n",
     "\u2713 Packages loaded successfully:\n", paste(package_list, collapse = ", "), "\n",
-    "\u2713 Directory environment set up successfully.\n")
+    "\u2713 Directory environment set up successfully.\n",
+    "\u2713 Custom functions loaded successfully:\n",
+    paste(basename(function_files), collapse = ", "), "\n")
