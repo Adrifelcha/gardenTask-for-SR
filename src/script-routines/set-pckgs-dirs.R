@@ -47,15 +47,16 @@ local({
 # Local project folders
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Point here() at the project root.
-# Reports already call i_am() on the Rmd. If this script is sourced
-# on its own and the root is still unknown, declare this file instead.
+# Check whether here() already points at the project root
 project_root_known <- tryCatch(
         {
+            # Read the current here() root
             known_root <- here::here()
+            # Confirm that this setup file sits under that root
             file.exists(file.path(known_root, "src", "script-routines", "set-pckgs-dirs.R"))
         }, error = function(error_here) { FALSE })
 
+# Declare this file as the project root when the root is still unknown
 if(!isTRUE(project_root_known)){
   here::i_am("src/script-routines/set-pckgs-dirs.R")
 }
