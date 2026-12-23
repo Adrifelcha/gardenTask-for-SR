@@ -1,7 +1,12 @@
 #  Measuring Scientific Reasoning in Early Childhood
 ## Development and Validation of the Garden task
 
-Authors: Adriana F. Chávez De la Peña, Thea Wulff, Ishani Wakhlu and Jelena Obradović
+Authors: 
+
+- Adriana F. Chávez De la Peña
+- Thea Wulff
+- Ishani Wakhlu
+- Jelena Obradović (P.I.)
 
 # Repository organization
 
