@@ -11,16 +11,16 @@ default_package_list <- c("here", "rmarkdown", "knitr", "openxlsx2", "ggplot2", 
                           "lme4", "lmerTest", "lavaan", "semTools", "stringi", "tidyr",
                           "dplyr", "magrittr", "readr", "readxl", "openxlsx", "future.apply")
 
-# Set up the CRAN mirror
+# Set up CRAN 
 if(identical(getOption("repos")[["CRAN"]], "@CRAN@") ||
    is.null(getOption("repos")[["CRAN"]]) ||
    !nzchar(getOption("repos")[["CRAN"]])){       options(repos = c(CRAN = "https://cloud.r-project.org"))
 }
 
 # If a longer package_list was set before sourcing, add it to the default list
-package_list <- if (exists("package_list")) {
+package_list <- if(exists("package_list")){
   unique(c(default_package_list, package_list))
-} else {
+}else{
   default_package_list
 }
 
@@ -47,9 +47,20 @@ local({
 # Local project folders
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Anchor local paths to this file
-here::i_am("src/script-routines/set-pckgs-dirs.R")
+# Point here() at the project root.
+# Reports already call i_am() on the Rmd. If this script is sourced
+# on its own and the root is still unknown, declare this file instead.
+project_root_known <- tryCatch(
+        {
+            known_root <- here::here()
+            file.exists(file.path(known_root, "src", "script-routines", "set-pckgs-dirs.R"))
+        }, error = function(error_here) { FALSE })
 
+if(!isTRUE(project_root_known)){
+  here::i_am("src/script-routines/set-pckgs-dirs.R")
+}
+
+# Start a list of directory paths.
 .dir <- list()
 
 # This repository
@@ -62,8 +73,9 @@ here::i_am("src/script-routines/set-pckgs-dirs.R")
 .dir[["reports"]] <- here::here("reports")
 # Saved output
 .dir[["output"]] <- here::here("output")
-# Figures for presentations, posters, and manuscripts
+# Figures for presentations, posters, and manuscripts.
 .dir[["figures"]] <- here::here("output", "figures")
+dir.create(.dir[["figures"]], recursive = TRUE, showWarnings = FALSE)
 # Saved results from long runs
 .dir[["results"]] <- here::here("output", "results")
 
@@ -74,8 +86,8 @@ here::i_am("src/script-routines/set-pckgs-dirs.R")
 # Home folder. On this Mac, Dropbox lives under Library/CloudStorage.
 .dir[["HOME"]] <- sub("/Documents", "", gsub("\\\\", "/", Sys.getenv("HOME")))
 .dir[["mac"]] <- file.path(.dir[["HOME"]], "Library/CloudStorage")
-if (dir.exists(.dir[["mac"]])) {
-  .dir[["HOME"]] <- .dir[["mac"]]
+if(dir.exists(.dir[["mac"]])){
+   .dir[["HOME"]] <- .dir[["mac"]]
 }
 .dir[["mac"]] <- NULL
 
@@ -91,6 +103,8 @@ if (dir.exists(.dir[["mac"]])) {
 # Spring: sr_trial_2526_adri.rds, sr_comp_2526_adri.rds,
 #         idlist_2526_adri.rds, scir_26s.rds
 .dir[["processed"]] <- file.path(.dir[["magic"]], "Data", "Processed Data")
+# MAGIC processing scripts. These live outside this repository.
+.dir[["processing"]] <- file.path(.dir[["magic"]], "Data", "Data Processing 26-27")
 
 # Keep later reads and saves inside this project
 setwd(.dir[["project"]])
