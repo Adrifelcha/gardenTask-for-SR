@@ -1,0 +1,551 @@
+/*
+  Report (Rmd) stylesheet for this project.  
+*/
+
+/* Shared colors, sizes, and fonts used by the rules below. */
+:root {
+  /* Heading color and the Contents bar. */
+  --sr-burgundy: #9f2042;
+  /* Sidebar background. */
+  --sr-sidebar: #211103;
+  /* Sidebar entry under the pointer. */
+  --sr-sidebar-hover: #4e4a4a;
+  /* Page background around the text column. */
+  --sr-page: #edf0f2;
+  /* Text column background. */
+  --sr-paper: #fcfcfc;
+  /* Background of echoed R chunks. */
+  --sr-code-bg: #f0f0f0;
+  /* Background of printed console output. */
+  --sr-output-bg: #f7f3e6;
+  /* Main text color. */
+  --sr-ink: #404040;
+  /* Sidebar entry text. */
+  --sr-muted: #b3b3b3;
+  /* Author, date, and caption text. */
+  --sr-quiet: #666666;
+  /* Borders on the title block, rules, code, and tables. */
+  --sr-line: #e1e4e5;
+  /* Odd table rows. */
+  --sr-stripe: #f3f6f6;
+  /* Link text. */
+  --sr-link: #c7254e;
+  /* Highlight that fills a link on hover. */
+  --sr-link-mark: #d64a70;
+  /* Sidebar width and the offset of the text column. */
+  --sr-sidebar-width: 300px;
+  /* Cap on the text column. none lets it follow the screen width. */
+  --sr-content-max: none;
+  /* Font for body text, the author line, and the date. */
+  --sr-font-body: "Lato", "Helvetica Neue", Arial, sans-serif;
+  /* Font for headings and the Contents label. */
+  --sr-font-title: "Roboto Slab", Georgia, "Times New Roman", serif;
+  /* Font for code. */
+  --sr-font-code: Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+/* Base type size for the whole page. */
+html {
+  font-size: 100%;
+}
+
+/* Page background, text color, and body font. */
+body {
+  background: var(--sr-page);
+  color: var(--sr-ink);
+  font-family: var(--sr-font-body);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+/* Drops the theme's centered, limited page width. */
+body div.main-container {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+/* Drops the theme's side margins on the sidebar-and-text row. */
+body div.main-container > .row {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+/* Wide screens: fixed sidebar, with the text column beside it. */
+@media screen and (min-width: 768px) {
+  /* Sidebar column. */
+  body div.main-container > .row > div:first-child {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    width: var(--sr-sidebar-width);
+    max-width: var(--sr-sidebar-width);
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    float: none;
+    overflow: hidden;
+    background: var(--sr-sidebar);
+  }
+
+  /* Text column. */
+  body div.main-container > .row > .toc-content {
+    float: none;
+    width: auto;
+    min-height: 100vh;
+    margin-left: var(--sr-sidebar-width);
+    max-width: var(--sr-content-max);
+    padding: 1.618em 3.236em 3em;
+    background: var(--sr-paper);
+  }
+}
+
+/* "Contents" label at the top of the sidebar. */
+body div.main-container > .row > div:first-child::before {
+  content: "Contents";
+  display: block;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0.8em 1em;
+  background: var(--sr-burgundy);
+  color: var(--sr-paper);
+  font-family: var(--sr-font-title);
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Scrollable list of sections inside the sidebar. */
+#TOC.tocify {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Removes bullets and default spacing from the section list. */
+#TOC ul,
+#TOC li {
+  margin: 0;
+  padding: 0;
+  text-indent: 0;
+  list-style: none;
+  line-height: 1.35;
+}
+
+/* Each level of the section list, shown in full. */
+#TOC .tocify-header,
+#TOC .tocify-subheader {
+  display: block;
+  width: 100%;
+  margin: 0;
+  text-indent: 0;
+}
+
+/* One section name in the sidebar. */
+#TOC .tocify-item {
+  display: block;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sr-muted);
+  font-size: 0.95rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+/* A top-level section name. */
+#TOC .tocify-header > .tocify-item {
+  padding: 0.45em 1.4em;
+}
+
+/* A second-level section name. */
+#TOC .tocify-subheader > .tocify-item {
+  padding: 0.35em 1.2em 0.35em 2.3em;
+  color: var(--sr-muted);
+  font-size: 0.88rem;
+}
+
+/* A third-level section name. */
+#TOC .tocify-subheader .tocify-subheader > .tocify-item {
+  padding-left: 3.2em;
+  font-size: 0.84rem;
+}
+
+/* Sidebar entry under the pointer or keyboard focus. */
+#TOC .tocify-item:hover,
+#TOC .tocify-item:focus {
+  background: var(--sr-sidebar-hover);
+  color: var(--sr-paper);
+}
+
+/* The current top-level section. */
+#TOC .tocify-header > .tocify-item.active,
+#TOC .tocify-header > .tocify-item.active:hover,
+#TOC .tocify-header > .tocify-item.active:focus {
+  background: #ffffff;
+  color: #000000;
+  font-weight: 700;
+}
+
+/* The current second-level section. */
+#TOC .tocify-subheader > .tocify-item.active,
+#TOC .tocify-subheader > .tocify-item.active:hover {
+  background: #e3e3e3;
+  color: #333333;
+  font-weight: 700;
+}
+
+/* The current third-level section. */
+#TOC .tocify-subheader .tocify-subheader > .tocify-item.active,
+#TOC .tocify-subheader .tocify-subheader > .tocify-item.active:hover {
+  background: #c9c9c9;
+  color: #000000;
+}
+
+/* Narrow screens: sidebar stacked above the text. */
+@media screen and (max-width: 767px) {
+  /* Sidebar column on a narrow page. */
+  body div.main-container > .row > div:first-child {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    float: none;
+    background: var(--sr-sidebar);
+  }
+
+  /* Section list height on a narrow page. */
+  #TOC.tocify {
+    position: relative;
+    width: 100%;
+    max-width: none;
+    max-height: 45vh;
+  }
+
+  /* Text column on a narrow page. */
+  body div.main-container > .row > .toc-content {
+    float: none;
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+    padding: 1.2em 1.1em 2em;
+    background: var(--sr-paper);
+  }
+}
+
+/* Title block above the report. */
+#header {
+  margin: 0 0 1.6em 0;
+  padding-bottom: 0.8em;
+  border-bottom: 1px solid var(--sr-line);
+}
+
+/* Report title. */
+#header .title {
+  margin: 0.2em 0 0.45em 0;
+  color: var(--sr-burgundy);
+  font-family: var(--sr-font-title);
+  font-size: 2.3rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+/* Report subtitle. */
+#header .subtitle {
+  margin-top: 0;
+  color: var(--sr-burgundy);
+  font-family: var(--sr-font-title);
+  font-size: 1.5rem;
+  font-weight: 300;
+}
+
+/* Author line and date line. */
+#header .author,
+#header .date {
+  margin: 0 0 0.15em 0;
+  color: var(--sr-quiet);
+  font-family: var(--sr-font-body);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+/* Section number, written as 1.- before the title. */
+.header-section-number::after {
+  content: ".-";
+}
+
+/* Color and font shared by every heading. */
+.main-container h1,
+.main-container h2,
+.main-container h3,
+.main-container h4,
+.main-container h5,
+.main-container h6 {
+  color: var(--sr-burgundy);
+  font-family: var(--sr-font-title);
+  font-weight: 700;
+}
+
+/* Level-1 section headings. */
+.main-container h1 {
+  margin-top: 1.4em;
+  margin-bottom: 0.7em;
+  font-size: 2rem;
+}
+
+/* Level-2 section headings. */
+.main-container h2 {
+  margin-top: 1.3em;
+  margin-bottom: 0.65em;
+  font-size: 1.6rem;
+}
+
+/* Level-3 section headings. */
+.main-container h3 {
+  margin-top: 1.2em;
+  margin-bottom: 0.55em;
+  font-size: 1.25rem;
+}
+
+/* Lighter weight for level-4 and level-5 headings. */
+.main-container h4,
+.main-container h5 {
+  font-weight: 300;
+}
+
+/* Level-4 section headings. */
+.main-container h4 {
+  margin-top: 1.1em;
+  margin-bottom: 0.45em;
+  font-size: 1.15rem;
+}
+
+/* Level-5 section headings. */
+.main-container h5 {
+  font-size: 1.05rem;
+}
+
+/* Size of paragraph text and list text. */
+.main-container p,
+.main-container li {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+/* Space under paragraphs. */
+.main-container p {
+  margin: 0 0 16px 0;
+}
+
+/* Links in the report text. */
+.main-container a {
+  color: var(--sr-link);
+  font-weight: 400;
+  text-decoration: none;
+  background-image: linear-gradient(var(--sr-link-mark), var(--sr-link-mark));
+  background-repeat: no-repeat;
+  background-position: 0 1.15em;
+  background-size: 100% 100%;
+  padding: 0.12em 1px 0 1px;
+  transition: background-position 0.15s, color 0.15s;
+}
+
+/* A link under the pointer or keyboard focus. */
+.main-container a:hover,
+.main-container a:focus {
+  color: #ffffff;
+  text-decoration: none;
+  background-position: 0 0.15em;
+}
+
+/* Sidebar links and heading anchors, left unhighlighted. */
+#TOC a,
+.main-container a.anchor-section {
+  padding: 0;
+  color: inherit;
+  background: none;
+}
+
+/* Pandoc line anchors inside code chunks. Hide the orange link marks. */
+.main-container div.sourceCode a,
+.main-container pre.sourceCode a {
+  padding: 0;
+  color: inherit;
+  background: none;
+  text-decoration: none;
+  pointer-events: none;
+}
+
+.main-container div.sourceCode a::before,
+.main-container pre.sourceCode a::before {
+  content: none !important;
+  text-decoration: none !important;
+}
+
+/* Quoted passages. */
+.main-container blockquote {
+  margin: 0 0 24px 0;
+  padding: 6px 20px;
+  border-left: 5px solid #cccccc;
+  background: #f0f0f0;
+  font-style: italic;
+  line-height: 24px;
+}
+
+/* Horizontal rules. */
+.main-container hr {
+  margin: 24px 0;
+  border: 0;
+  border-top: 1px solid var(--sr-line);
+}
+
+/* Printed console output. */
+.main-container pre {
+  margin: 0 0 24px 0;
+  padding: 12px;
+  border: 1px solid #e6dfc8;
+  border-radius: 0;
+  background: var(--sr-output-bg);
+  color: var(--sr-ink);
+  font-family: var(--sr-font-code);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow: auto;
+}
+
+/* Echoed R chunks. Chunks with echo = FALSE are left out of the page. */
+.main-container div.sourceCode {
+  margin: 0 0 24px 0;
+  padding: 12px;
+  border: 1px solid #dcdcdc;
+  border-radius: 0;
+  background: var(--sr-code-bg);
+  color: var(--sr-ink);
+  font-family: var(--sr-font-code);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow: auto;
+}
+
+/* The code inside an echoed chunk, sitting on that tint without a second box. */
+.main-container div.sourceCode pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* Code inside a block, without a second box around it. */
+.main-container pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 100%;
+  white-space: pre;
+}
+
+/* Short bits of code inside a sentence. */
+.main-container :not(pre) > code {
+  padding: 0 4px;
+  border: 1px solid var(--sr-line);
+  background: #ffffff;
+  color: var(--sr-burgundy);
+  font-family: var(--sr-font-code);
+  font-size: 85%;
+}
+
+/* HTML tables. */
+.main-container table {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 0 1.4em 0;
+  border-collapse: collapse;
+  border-bottom: 1px solid var(--sr-line);
+}
+
+/* Table cells. */
+.main-container table > thead > tr > th,
+.main-container table > tbody > tr > th,
+.main-container table > tbody > tr > td {
+  padding: 8px;
+  border: 1px solid var(--sr-line);
+  font-size: 90%;
+}
+
+/* Column labels. */
+.main-container table > thead > tr > th {
+  border-bottom: 2px solid #dddddd;
+  background: #ffffff;
+  font-weight: 700;
+}
+
+/* Odd table rows. */
+.main-container table > tbody > tr:nth-child(odd) > td {
+  background: var(--sr-stripe);
+}
+
+/* Even table rows. */
+.main-container table > tbody > tr:nth-child(even) > td {
+  background: #ffffff;
+}
+
+/* Figures, scaled to the text column. */
+.main-container img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Space around a figure. */
+.main-container .figure {
+  margin: 0 0 24px 0;
+}
+
+/* Figure captions. */
+.main-container .caption,
+.main-container p.caption {
+  color: var(--sr-quiet);
+  font-size: 90%;
+  font-style: italic;
+}
+
+/* Printed page. */
+@media print {
+  /* White paper when printing. */
+  body {
+    background: #ffffff;
+  }
+
+  /* Hides the sidebar when printing. */
+  body div.main-container > .row > div:first-child {
+    display: none;
+  }
+
+  /* Text column uses the full page when printing. */
+  body div.main-container > .row > .toc-content {
+    margin-left: 0;
+    max-width: none;
+    background: #ffffff;
+  }
+}
