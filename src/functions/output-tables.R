@@ -4,7 +4,37 @@
 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Sample counts tables
+# Console summary functions
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+# Describe a loaded object.
+# table_name is the object name printed at the start of the line.
+# loaded_table is the object that was just read.
+summary_dataLoaded <- function(table_name, loaded_table) {
+    # Data frame that has an id column: rows and distinct IDs
+    if(is.data.frame(loaded_table) && ("id" %in% names(loaded_table))){
+        # Count distinct IDs in the table
+        n_id <- length(unique(loaded_table[, "id"]))
+        # Print the name, row count, and ID count
+        cat(table_name, ": ", nrow(loaded_table), " rows; ", n_id, " IDs\n", sep = "")
+    # Data frame with no id column: row count only
+    }else if(is.data.frame(loaded_table)){
+        # Print the name and row count
+        cat(table_name, ": ", nrow(loaded_table), " rows\n", sep = "")
+    # List: number of elements
+    }else if(is.list(loaded_table)){
+        # Print the name and the number of list elements
+        cat(table_name, ": list with ", length(loaded_table), " elements\n", sep = "")
+    # For any other object: its class
+    }else{
+        # Print the name and the object class
+        cat(table_name, ": ", paste(class(loaded_table), collapse = ", "), "\n", sep = "")
+    }
+}
+
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Sample summary tables
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Count Scientific Reasoning children per roster group.
