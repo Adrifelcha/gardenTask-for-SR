@@ -147,17 +147,31 @@ sr_comp <- subset_KeepID(sr_comp, keep_id)
 
 ## Data cleaning
 
-Elementary children should take the 22-item task. An elementary child with a 17-item HeadStart1 session is treated as invalid, and that session is dropped. 
+Elementary children should take the 22-item task. An elementary child with a 16-item Head Start session is treated as invalid, and that session is dropped. 
 
 ```{r, sr_data_cleaning}
 ###########################################################
-# Drop 17-item HeadStart1 sessions.
+# Drop 16-item Head Start sessions.
 ###########################################################
+
+# Identify the 16-item task version from the session form.
+sr_quit_before <- sr_comp[["sr_quit"]]
+head_start_row <- as.character(sr_quit_before[, "sr_form"]) %in% "head_start"
+hs_form_key <- paste(format_id(sr_quit_before[head_start_row, "id"]),
+                     as.character(sr_quit_before[head_start_row, "sr_date"]))
+
+# The 16-item trajectory should contain those same Head Start sessions.
 trajectory_hs <- sr_comp[["trajectory_hs"]]
-hs_drop_key <- paste(format_id(trajectory_hs[, "id"]),
+hs_traj_key <- paste(format_id(trajectory_hs[, "id"]),
                      as.character(trajectory_hs[, "sr_date"]))
-n_hs_drop <- nrow(trajectory_hs)
-n_sessions_after_grade <- nrow(sr_comp[["sr_quit"]])
+if (!setequal(hs_form_key, hs_traj_key)) {
+  stop("Head Start form sessions and the 16-item trajectory do not match.")
+}
+
+# Drop the 16-item task version. Item counts are not used for this drop.
+hs_drop_key <- hs_form_key
+n_hs_drop <- length(hs_drop_key)
+n_sessions_after_grade <- nrow(sr_quit_before)
 sr_trial <- subset_DropSession(sr_trial, hs_drop_key)
 sr_comp <- subset_DropSession(sr_comp, hs_drop_key)
 ```
@@ -173,7 +187,7 @@ sr_quit <- sr_comp[["sr_quit"]]
 trajectory <- sr_comp[["trajectory"]]
 sr_duration <- sr_comp[["duration"]]
 
-# Recount Scientific Reasoning coverage after the 17-item drop.
+# Recount Scientific Reasoning coverage after the 16-item task drop.
 id_list[, "has_sr"] <- id_list[, "id"] %in% unique(format_id(sr_quit[, "id"]))
 n_roster <- nrow(id_list)
 
@@ -184,7 +198,7 @@ cat("Fall 2026 grade band: ", report_grade_label, "\n",
     "Roster rows kept: ", n_roster, " of ", n_roster_all, "\n",
     "Scientific Reasoning sessions after grade cut: ", n_sessions_after_grade,
     " of ", n_sessions_all, "\n",
-    "17-item sessions dropped: ", n_hs_drop, "\n",
+    "16-item Head Start sessions dropped: ", n_hs_drop, "\n",
     "Scientific Reasoning sessions kept: ", nrow(sr_quit), "\n", sep = "")
 
 # Label each roster grade that remains in this report.
@@ -1236,7 +1250,7 @@ The following figure identifiew shich objects were selected at submit, by grade.
 select_response <- sr_comp[["multiselect"]]
 
 # Wide 1/0 columns: 1 means the object was still selected at submit.
-# select_response already excludes dropped 17-item sessions.
+# select_response already excludes dropped 16-item Head Start sessions.
 select_id <- format_id(select_response[, "id"])
 select_grade <- as.character(id_list[match(select_id, id_list[, "id"]), "grade"])
 
