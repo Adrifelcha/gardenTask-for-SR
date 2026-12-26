@@ -1,0 +1,1242 @@
+---
+title: |
+    | Garden Task for Scientific Reasoning
+    | MAGIC Project AY 2026-2027 Fall
+subtitle: Pre-K
+author: "Adriana F. Chávez De la Peña"
+date: "`r format(Sys.time(), '%Y-%m-%d')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    toc_float: true
+    theme: flatly
+    highlight: tango
+    css: "../../src/css/report.css"
+fontsize: 11pt
+---
+
+# Setup
+
+```{r sr_setup, echo=FALSE}
+# Fall 2026 Scientific Reasoning report - Pre-K
+
+# Load the here package if not already loaded.
+if (!requireNamespace("here", quietly = TRUE)) {
+  install.packages("here", repos = "https://cloud.r-project.org")
+}
+suppressPackageStartupMessages(library(here, quietly = TRUE))
+suppressMessages(here::i_am("reports/data-exploration/sr-fall2026-prek.Rmd"))
+
+# Shared project and Dropbox directories.
+package_list <- c("corrplot", "psych")
+source(here::here("src", "script-routines", "set-pckgs-dirs.R"))
+
+# Grades kept in this report.
+report_grades <- "Pre-K"
+report_grade_label <- "Pre-K"
+
+load_mjs <- TRUE
+source(file.path(.dir[["processing"]], "src", "00-set-up", "load-packages.R"))
+
+time_zone <- "America/Los_Angeles"
+
+source(file.path(.dir[["processing"]], "src", "0_MAGIC_Data_Processing_Functions.R"))
+source(file.path(.dir[["processing"]], "src", "01-data-processing", "merge_IDs.R"))
+
+cat(strrep("-", 60), "\n", "Directory set up and packages loaded successfully.\n",
+    "Grade band: ", report_grade_label, ".\n", strrep("-", 60), "\n", sep = "")
+
+fig_prefix <- "f26_PK_"
+knitr::opts_chunk$set(fig.path = file.path(.dir[["figures"]], fig_prefix),
+                      dev = "png", dpi = 300)
+options(width = 120)
+```
+
+## Scientific Reasoning script
+
+This report sources the file `scientific_reasoning.R` from the MAGIC processing scripts. That file defines the functions that read and score a session, and other helpers used in this report.
+
+```{r, sr_load_script}
+source(file.path(.dir[["processing"]], "src", "scientific_reasoning.R"))
+```
+
+The order in which the 16 items appear on screen is:
+
+```{r, sr_hs_item_order, echo=FALSE}
+print(sr_hs_item_order)
+
+n_items <- length(sr_hs_item_order)
+cat("Number of items: ", n_items, "\n", sep = "")
+```
+
+# Fall 2026 data
+
+```{r, sr_data_files}
+###########################################################
+# Data files.
+###########################################################
+
+sr_trial_file <- file.path(.dir[["processed"]], "sr_trial_26f.rds")
+sr_comp_file <- file.path(.dir[["processed"]], "sr_comp_26f_adri-lists.rds")
+id_list_file <- file.path(.dir[["processed"]], "idlist_26f.rds")
+```
+
+## Load trial-level data, composite data, and the ID list
+
+```{r, sr_read_trial_data}
+###########################################################
+# Read the trial-level data file.
+###########################################################
+sr_trial <- readRDS(sr_trial_file)
+```
+
+```{r, sr_trial_last_modified, echo=FALSE}
+cat("Last modified: ", format(file.mtime(sr_trial_file), "%Y-%m-%d %H:%M"), "\n", sep = "")
+```
+
+```{r, sr_read_comp_data}
+###########################################################
+# Read the composite data file.
+###########################################################
+sr_comp <- readRDS(sr_comp_file)
+
+# Total number of sessions in the loaded file.
+n_sessions_all <- nrow(sr_comp[["sr_quit"]])
+```
+
+```{r, sr_comp_last_modified, echo=FALSE}
+cat("Last modified: ", format(file.mtime(sr_comp_file), "%Y-%m-%d %H:%M"), "\n", sep = "")
+```
+
+```{r, sr_read_id_list}
+###########################################################
+# Read the ID list.
+###########################################################
+id_list <- readRDS(id_list_file)
+
+# Format roster IDs so they can be matched to the session tables.
+id_list[ , "id"] <- format_id(id_list[ , "id"])
+
+# Total number of IDs.
+n_roster_all <- nrow(id_list)
+```
+
+```{r, sr_id_list_last_modified, echo=FALSE}
+cat("Last modified: ", format(file.mtime(id_list_file), "%Y-%m-%d %H:%M"), "\n", sep = "")
+```
+
+## Select the Pre-K sample
+
+```{r, sr_select_prek_sample}
+###########################################################
+# Keep Pre-K roster rows and their sessions.
+###########################################################
+
+# Label a blank Head Start grade as Pre-K.
+head_start <- c("Kai Ming", "Wu Yee")
+roster_school <- as.character(id_list[ , "school_name"])
+roster_grade <- as.character(id_list[ , "grade"])
+grade_blank <- is.na(roster_grade) | trimws(roster_grade) %in% ""
+id_list[grade_blank & roster_school %in% head_start, "grade"] <- "Pre-K"
+
+# Keep roster rows in Pre-K.
+id_list <- id_list[as.character(id_list[, "grade"]) %in% report_grades, , drop = FALSE]
+rownames(id_list) <- NULL
+keep_id <- id_list[, "id"]
+
+# Keep sessions for those children.
+sr_trial <- subset_KeepID(sr_trial, keep_id)
+sr_comp <- subset_KeepID(sr_comp, keep_id)
+```
+
+## Data cleaning
+
+Pre-K children in this report take the 16-item Head Start task, which removes the following 8 items from the 22-item form:
+
+- `B4-Q2`
+- `B3-Q5`
+- `B4-Q5-1`
+- `B5-Q3`
+- `B5-Q4`
+- `B6-Q5`
+- `B6-Q6-1`
+- `B6-Q6-2`
+
+And adds the following 2 items:
+
+- `B4-Q4-v2a`
+- `B5-Q3-v3`
+
+```{r, sr_data_cleaning}
+###########################################################
+# Keep the 16-item Head Start sessions.
+###########################################################
+
+# Drop any kept session that is on the 22-item trajectory.
+trajectory <- sr_comp[["trajectory"]]
+full_drop_key <- paste(format_id(trajectory[, "id"]),
+                       as.character(trajectory[, "sr_date"]))
+n_full_drop <- nrow(trajectory)
+n_sessions_after_grade <- nrow(sr_comp[["sr_quit"]])
+sr_trial <- subset_DropSession(sr_trial, full_drop_key)
+sr_comp <- subset_DropSession(sr_comp, full_drop_key)
+
+# Read the cleaned 16-item tables.
+afc_long_hs <- sr_trial[["afc_long"]]
+scene_long_hs <- sr_trial[["scene_long"]]
+multiselect_long_hs <- sr_trial[["multiselect_long"]]
+sr_quit <- sr_comp[["sr_quit"]]
+trajectory_hs <- sr_comp[["trajectory_hs"]]
+sr_duration <- sr_comp[["duration"]]
+select_response_hs <- sr_comp[["multiselect"]]
+```
+
+## Sample description
+
+```{r, sr_sample_description_ids, echo=FALSE}
+# Recount Scientific Reasoning coverage after the 16-item cut.
+id_list[, "has_sr"] <- id_list[, "id"] %in% unique(format_id(sr_quit[, "id"]))
+n_roster <- nrow(id_list)
+
+cat("Fall 2026 grade band: ", report_grade_label, "\n",
+    "Roster rows kept: ", n_roster, " of ", n_roster_all, "\n",
+    "Scientific Reasoning sessions after grade cut: ", n_sessions_after_grade,
+    " of ", n_sessions_all, "\n",
+    "22-item sessions dropped: ", n_full_drop, "\n",
+    "Scientific Reasoning sessions kept: ", nrow(sr_quit), "\n", sep = "")
+
+# Label each school that remains in this report.
+school_char <- as.character(id_list[ , "school_name"])
+schools <- sort(unique(school_char))
+```
+
+```{r, sr_session_metrics_hs, echo=FALSE}
+# Head Start item types on the 16-item form.
+hs_select_items <- sr_select_items
+hs_scene_items <- intersect(sr_scene_items, sr_hs_item_order)
+hs_afc_items <- setdiff(sr_hs_item_order, c(hs_select_items, hs_scene_items))
+
+# Get accuracy scores for each Head Start session in that screen order.
+acc_mat_hs <- as.matrix(trajectory_hs[ , sr_hs_item_order])
+n_answered_hs <- rowSums(!is.na(acc_mat_hs))
+
+mean_all_hs <- rowMeans(acc_mat_hs, na.rm = TRUE)
+mean_all_hs[n_answered_hs == 0] <- NA_real_
+
+afc_cols_hs <- match(hs_afc_items, sr_hs_item_order)
+scene_cols_hs <- match(hs_scene_items, sr_hs_item_order)
+select_cols_hs <- match(hs_select_items, sr_hs_item_order)
+
+mean_afc_hs <- rowMeans(acc_mat_hs[ , afc_cols_hs, drop = FALSE], na.rm = TRUE)
+mean_afc_hs[rowSums(!is.na(acc_mat_hs[ , afc_cols_hs, drop = FALSE])) == 0] <- NA_real_
+mean_scene_hs <- rowMeans(acc_mat_hs[ , scene_cols_hs, drop = FALSE], na.rm = TRUE)
+mean_scene_hs[rowSums(!is.na(acc_mat_hs[ , scene_cols_hs, drop = FALSE])) == 0] <- NA_real_
+mean_select_hs <- rowMeans(acc_mat_hs[ , select_cols_hs, drop = FALSE], na.rm = TRUE)
+mean_select_hs[rowSums(!is.na(acc_mat_hs[ , select_cols_hs, drop = FALSE])) == 0] <- NA_real_
+
+last_item_hs <- rep("none", nrow(trajectory_hs))
+for(session_i in seq_len(nrow(trajectory_hs))){
+    answered_hs <- which(!is.na(acc_mat_hs[session_i, ]))
+    if(length(answered_hs) > 0){
+      last_item_hs[session_i] <- sr_hs_item_order[max(answered_hs)]
+    }
+}
+
+sr_metrics_hs <- data.frame(id = trajectory_hs[ , "id"],
+                            sr_date = trajectory_hs[ , "sr_date"],
+                            n_answered = n_answered_hs,
+                            pct_answered = round(100 * n_answered_hs / n_items, 1),
+                            mean_all = mean_all_hs,
+                            mean_afc = mean_afc_hs,
+                            mean_scene = mean_scene_hs,
+                            mean_select = mean_select_hs,
+                            last_item = last_item_hs,
+                            stringsAsFactors = FALSE)
+
+block_items_hs <- list("Block 1" = c("B1-Q2", "B1-Q3", "B1-Q4"),
+                       "Block 2" = c("B2-Q2", "B2-Q3", "B2-Q5"),
+                       "Block 3" = c("B3-Q3", "B3-Q4-1"),
+                       "Block 4" = c("B4-Q3", "B4-Q4-v2a", "B4-Q4"),
+                       "Block 5" = c("B5-Q2", "B5-Q3-v3"),
+                       "Block 6" = c("B6-Q2", "B6-Q3", "B6-Q4-3"))
+block_rt_col <- c("Block 1" = "b1_rt", "Block 2" = "b2_rt", "Block 3" = "b3_rt",
+                  "Block 4" = "b4_rt", "Block 5" = "b5_rt", "Block 6" = "b6_rt")
+
+duration_join_hs <- sr_duration
+for(block_name in names(block_items_hs)){
+    block_col <- block_rt_col[[block_name]]
+    block_mat_hs <- as.matrix(trajectory_hs[ , block_items_hs[[block_name]], drop = FALSE])
+    mode(block_mat_hs) <- "numeric"
+    reached_hs <- rowSums(!is.na(block_mat_hs)) > 0
+    stamp_hs <- paste(trajectory_hs[ , "id"], trajectory_hs[ , "sr_date"])
+    dur_stamp_hs <- paste(duration_join_hs[ , "id"], duration_join_hs[ , "sr_date"])
+    hit_hs <- match(dur_stamp_hs, stamp_hs)
+    not_reached_hs <- !is.na(hit_hs) & !reached_hs[hit_hs]
+    duration_join_hs[not_reached_hs, block_col] <- NA_real_
+}
+
+duration_hs <- duration_join_hs[
+  paste(format_id(duration_join_hs[, "id"]), as.character(duration_join_hs[, "sr_date"])) %in%
+    paste(format_id(trajectory_hs[, "id"]), as.character(trajectory_hs[, "sr_date"])),
+  , drop = FALSE]
+quit_hs <- sr_quit[
+  paste(format_id(sr_quit[, "id"]), as.character(sr_quit[, "sr_date"])) %in%
+    paste(format_id(trajectory_hs[, "id"]), as.character(trajectory_hs[, "sr_date"])),
+  , drop = FALSE]
+sr_metrics_hs <- merge(sr_metrics_hs, quit_hs, by = c("id", "sr_date"), all.x = TRUE)
+sr_metrics_hs <- merge(sr_metrics_hs, duration_hs, by = c("id", "sr_date"), all.x = TRUE)
+```
+
+```{r, sr_sample_characteristics, echo=FALSE}
+school_n <- count_sr_group(school_char, schools, id_list[ , "has_sr"])
+names(school_n)[1] <- "School"
+cat("Children with Scientific Reasoning data by school\n\n",
+  paste(capture.output(print(school_n, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+```
+
+```{r, sr_record_coverage, echo=FALSE}
+n_files <- nrow(sr_quit)
+file_key <- paste(as.character(sr_quit[ , "id"]), as.character(sr_quit[ , "sr_date"]))
+record_list <- list(sr_quit = sr_quit, trajectory_hs = trajectory_hs,
+                    duration = sr_duration, afc_long = afc_long_hs,
+                    scene_long = scene_long_hs,
+                    multiselect = multiselect_long_hs)
+coverage <- NULL
+for(record_name in names(record_list)){
+    one_table <- record_list[[record_name]]
+    n_rows <- nrow(one_table)
+    one_key <- paste(as.character(one_table[ , "id"]),
+                     as.character(one_table[ , "sr_date"]))
+    n_present <- length(intersect(unique(one_key), file_key))
+    n_absent <- n_files - n_present
+    missing_pct <- round(100 * n_absent / n_files, 1)
+    coverage <- rbind(coverage, data.frame(table = record_name,
+                                           rows = n_rows,
+                                           files = n_present,
+                                           missing = n_absent,
+                                           missing_pct = missing_pct,
+                                           stringsAsFactors = FALSE))
+}
+
+names(coverage) <- c("Table", "Rows", "Files", "Missing", "Missing (%)")
+cat("Cleaned Scientific Reasoning files: ", n_files, "\n\n",
+  paste(capture.output(print(coverage, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+
+id_counts <- table(as.character(sr_quit[ , "id"]))
+multi_ids <- id_counts[id_counts > 1]
+
+{
+cat("\nIDs with more than one Scientific Reasoning file:", length(multi_ids), "\n\n", sep = "")
+print(data.frame(id = names(multi_ids),
+                n_files = as.integer(multi_ids),
+                stringsAsFactors = FALSE), row.names = FALSE)
+}
+```
+
+# Task trajectory and performance
+
+## How the session ended
+
+```{r, sr_quit_summary_hs, echo=FALSE}
+quit_how_hs <- as.character(sr_metrics_hs[ , "sr_quit_how"])
+how_levels_hs <- c("no_exit", "end_game", "end_session")
+how_levels_hs <- how_levels_hs[how_levels_hs %in% unique(quit_how_hs)]
+how_tab_hs <- as.data.frame(table(factor(quit_how_hs, levels = how_levels_hs)),
+  stringsAsFactors = FALSE)
+names(how_tab_hs) <- c("How ended", "Sessions")
+how_tab_hs[ , "Percent"] <- round(100 * how_tab_hs[ , "Sessions"] /
+  sum(how_tab_hs[ , "Sessions"]), 1)
+cat("How the Head Start session ended (N = ", nrow(sr_metrics_hs), " sessions)\n\n",
+    paste(capture.output(print(how_tab_hs, row.names = FALSE)), collapse = "\n"),
+    "\n", sep = "")
+```
+
+## Time on task
+
+```{r, sr_duration_summary_hs, echo=FALSE}
+time_summary_hs <- rbind(
+  sr_metric_summary(sr_metrics_hs[ , "total_time"], "Total time (seconds)"),
+  sr_metric_summary(sr_metrics_hs[ , "total_rt"], "Item-screen time (seconds)"),
+  sr_metric_summary(sr_metrics_hs[ , "b1_rt"], "Block 1 item time"),
+  sr_metric_summary(sr_metrics_hs[ , "b2_rt"], "Block 2 item time"),
+  sr_metric_summary(sr_metrics_hs[ , "b3_rt"], "Block 3 item time"),
+  sr_metric_summary(sr_metrics_hs[ , "b4_rt"], "Block 4 item time"),
+  sr_metric_summary(sr_metrics_hs[ , "b5_rt"], "Block 5 item time"),
+  sr_metric_summary(sr_metrics_hs[ , "b6_rt"], "Block 6 item time")
+)
+cat("Head Start timing (N = ", nrow(sr_metrics_hs), " sessions)\n\n",
+  paste(capture.output(print(time_summary_hs, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+```
+
+```{r, sr_time_plots_hs, fig.height=4.5, fig.width=9, echo=FALSE}
+plot_time_hs <- sr_metrics_hs[ , c("total_time", "sr_date")]
+how_cols <- c(no_exit = "#4C78A8", end_game = "#F58518",
+              end_session = "#E45756")
+
+time_breaks_hs <- pretty(c(0, max(plot_time_hs[ , "total_time"])), n = 12)
+n_bin_hs <- length(time_breaks_hs) - 1
+time_counts_hs <- matrix(0, nrow = n_bin_hs, ncol = length(how_levels_hs))
+colnames(time_counts_hs) <- how_levels_hs
+for(j in seq_along(how_levels_hs)){
+    times_j <- plot_time_hs[quit_how_hs %in% how_levels_hs[j], "total_time"]
+    if(length(times_j) > 0){
+       time_counts_hs[ , j] <- hist(times_j, breaks = time_breaks_hs, plot = FALSE)$counts
+    }
+}
+
+x_chr_hs <- as.character(plot_time_hs[ , "sr_date"])
+dt_hs <- as.POSIXct(rep(NA_real_, length(x_chr_hs)), origin = "1970-01-01", tz = time_zone)
+mdy_hs <- !is.na(x_chr_hs) & grepl("^\\d{2}/\\d{2}/\\d{2} \\d{2}:\\d{2}", x_chr_hs)
+if(any(mdy_hs)){
+   dt_hs[mdy_hs] <- as.POSIXct(x_chr_hs[mdy_hs], format = "%m/%d/%y %H:%M:%S", tz = time_zone)
+}
+iso_hs <- !mdy_hs & !is.na(x_chr_hs) & nzchar(x_chr_hs)
+if(any(iso_hs)){
+  iso_chr_hs <- sub("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}).*$", "\\1", x_chr_hs[iso_hs])
+  dt_hs[iso_hs] <- as.POSIXct(iso_chr_hs, format = "%Y-%m-%d %H:%M", tz = time_zone)
+}
+day_hs <- as.Date(dt_hs, tz = time_zone)
+hour_hs <- as.numeric(format(dt_hs, "%H")) + as.numeric(format(dt_hs, "%M")) / 60
+hour_ok_hs <- hour_hs[is.finite(hour_hs)]
+center_hour_hs <- 12
+if(length(hour_ok_hs) >= 2 && diff(range(hour_ok_hs)) >= 1){
+  km_hs <- kmeans(hour_ok_hs, centers = 2, nstart = 10)
+  center_hour_hs <- mean(range(km_hs$centers))
+}else if (length(hour_ok_hs) > 0){
+  center_hour_hs <- median(hour_ok_hs)
+}
+observed_days_hs <- sort(unique(day_hs[is.finite(as.numeric(day_hs))]))
+day_index_hs <- match(day_hs, observed_days_hs)
+x_pos_hs <- day_index_hs + (hour_hs - center_hour_hs) / 24
+
+op <- par(mfrow = c(1, 2))
+
+ymax_hs <- max(rowSums(time_counts_hs), 1)
+plot(NA, xlim = range(time_breaks_hs), ylim = c(0, ymax_hs), axes = FALSE, ann = FALSE)
+y0_hs <- rep(0, n_bin_hs)
+for (j in seq_along(how_levels_hs)) {
+  rect(time_breaks_hs[-length(time_breaks_hs)], y0_hs,
+    time_breaks_hs[-1], y0_hs + time_counts_hs[ , j],
+    col = how_cols[how_levels_hs[j]], border = "black")
+  y0_hs <- y0_hs + time_counts_hs[ , j]
+}
+axis(1, las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Total time (seconds)", side = 1, line = 2.5)
+mtext("Sessions", side = 2, line = 2.5)
+mtext("Time on Head Start Scientific Reasoning", side = 3, line = 1)
+legend("topright", legend = how_levels_hs, fill = how_cols[how_levels_hs],
+  bty = "n", cex = 0.8, title = "How ended")
+
+plot(NA, xlim = c(0.4, length(observed_days_hs) + 0.6),
+  ylim = c(0, max(plot_time_hs[ , "total_time"], na.rm = TRUE)),
+  axes = FALSE, ann = FALSE)
+points(x_pos_hs, plot_time_hs[ , "total_time"],
+  col = how_cols[quit_how_hs], pch = 19, cex = 1.1)
+axis(1, at = seq_along(observed_days_hs),
+  labels = format(observed_days_hs, "%b %d"), las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Assessment date", side = 1, line = 2.5)
+mtext("Total time (seconds)", side = 2, line = 2.5)
+mtext("Head Start time on task by date", side = 3, line = 1)
+par(op)
+```
+
+## How far children got
+
+```{r, sr_progress_summary_hs, echo=FALSE}
+progress_summary_hs <- rbind(
+  sr_metric_summary(sr_metrics_hs[ , "n_answered"], paste0("Items answered (of ", n_items, ")")),
+  sr_metric_summary(sr_metrics_hs[ , "pct_answered"], "Percent of items answered")
+)
+cat("Head Start task progress (N = ", nrow(sr_metrics_hs), " sessions)\n\n",
+  paste(capture.output(print(progress_summary_hs, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+
+last_levels_hs <- c(sr_hs_item_order, "none")
+last_tab_hs <- as.data.frame(table(factor(sr_metrics_hs[ , "last_item"], levels = last_levels_hs)),
+  stringsAsFactors = FALSE)
+names(last_tab_hs) <- c("Last answered item", "Sessions")
+last_tab_hs <- last_tab_hs[last_tab_hs[ , "Sessions"] > 0, ]
+cat("Latest answered Head Start item in screen order\n\n",
+  paste(capture.output(print(last_tab_hs, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+```
+
+```{r, sr_progress_hist_hs, fig.height=4.2, fig.width=7, echo=FALSE}
+ans_breaks_hs <- seq(-0.5, n_items + 0.5, by = 1)
+ans_hist_hs <- hist(sr_metrics_hs[ , "n_answered"], breaks = ans_breaks_hs, plot = FALSE)
+plot(NA, xlim = c(-0.5, n_items + 0.5), ylim = c(0, max(ans_hist_hs$counts, 1)),
+  axes = FALSE, ann = FALSE)
+rect(ans_breaks_hs[-length(ans_breaks_hs)], 0, ans_breaks_hs[-1], ans_hist_hs$counts,
+  col = "#4C78A8", border = "black")
+axis(1, at = seq(0, n_items, by = 2), las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext(paste0("Items answered (of ", n_items, ")"), side = 1, line = 2.5, cex = 0.8)
+mtext("Sessions", side = 2, line = 2.5, cex = 0.8)
+mtext("How many Head Start items were answered", side = 3, line = 1)
+```
+
+## Task scores
+
+Distribution of correct responses observed among the kept Head Start sessions. Possible is the maximum possible score.
+
+```{r, sr_n_correct_hs, echo=FALSE}
+n_correct_task_hs <- rowSums(acc_mat_hs, na.rm = TRUE)
+
+type_sets_hs <- list(
+  "Select-all" = hs_select_items,
+  "Scene" = hs_scene_items,
+  "Four-choice" = hs_afc_items
+)
+n_correct_type_hs <- matrix(NA_real_, nrow = nrow(trajectory_hs), ncol = length(type_sets_hs))
+colnames(n_correct_type_hs) <- names(type_sets_hs)
+for (type_name in names(type_sets_hs)) {
+  type_cols_i <- match(type_sets_hs[[type_name]], sr_hs_item_order)
+  n_correct_type_hs[, type_name] <- rowSums(acc_mat_hs[, type_cols_i, drop = FALSE], na.rm = TRUE)
+}
+
+n_correct_block_hs <- matrix(NA_real_, nrow = nrow(trajectory_hs), ncol = length(block_items_hs))
+colnames(n_correct_block_hs) <- names(block_items_hs)
+for (block_name in names(block_items_hs)) {
+  block_cols_i <- match(block_items_hs[[block_name]], sr_hs_item_order)
+  n_correct_block_hs[, block_name] <- rowSums(
+    acc_mat_hs[, block_cols_i, drop = FALSE], na.rm = TRUE)
+}
+
+count_sets_hs <- list("Task" = n_correct_task_hs)
+for (type_name in colnames(n_correct_type_hs)) {
+  count_sets_hs[[type_name]] <- n_correct_type_hs[, type_name]
+}
+for (block_name in colnames(n_correct_block_hs)) {
+  count_sets_hs[[block_name]] <- n_correct_block_hs[, block_name]
+}
+
+set_possible_hs <- c("Task" = length(sr_hs_item_order))
+for (type_name in names(type_sets_hs)) {
+  set_possible_hs[type_name] <- length(type_sets_hs[[type_name]])
+}
+for (block_name in names(block_items_hs)) {
+  set_possible_hs[block_name] <- length(block_items_hs[[block_name]])
+}
+score_range_hs <- NULL
+for (set_name in names(count_sets_hs)) {
+  set_count <- count_sets_hs[[set_name]]
+  set_quarts <- quantile(set_count, probs = c(0, 0.25, 0.5, 0.75, 1),
+    names = FALSE)
+  score_range_hs <- rbind(score_range_hs, data.frame(
+    Set = set_name,
+    Possible = unname(set_possible_hs[set_name]),
+    Mean = round(mean(set_count), 2),
+    Min = round(set_quarts[1], 2),
+    Q1 = round(set_quarts[2], 2),
+    Median = round(set_quarts[3], 2),
+    Q3 = round(set_quarts[4], 2),
+    Max = round(set_quarts[5], 2),
+    stringsAsFactors = FALSE
+  ))
+}
+cat("Head Start range of correct responses\n",
+  paste(capture.output(print(score_range_hs, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+```
+
+```{r, sr_n_correct_task_hs, fig.height=5, fig.width=8, echo=FALSE}
+correct_group_hs <- "Total"
+correct_fill <- c("Total" = "#F09B59")
+op <- par(mar = c(4.2, 4.2, 3.2, 1))
+sr_score_hist(n_correct_task_hs, rep("Pre-K", length(n_correct_task_hs)),
+  correct_group_hs, correct_fill,
+  panel_title = "Head Start number of correct responses on the task",
+  show_legend = FALSE, show_curve = FALSE,
+  bar_border = "black", bar_alpha = 255)
+par(op)
+```
+
+```{r, sr_n_correct_type_hs, fig.height=4.4, fig.width=10, echo=FALSE}
+op <- par(mfrow = c(1, 3), mar = c(4, 3.6, 2.4, 0.6), oma = c(0, 0, 2.2, 0))
+for (type_name in colnames(n_correct_type_hs)) {
+  sr_score_hist(n_correct_type_hs[, type_name],
+    rep("Pre-K", nrow(n_correct_type_hs)), correct_group_hs, correct_fill,
+    panel_title = type_name,
+    show_legend = FALSE,
+    score_line = 2.3, session_line = 2.2, title_line = 0.6,
+    tick_by = 1, show_curve = FALSE,
+    bar_border = "black", bar_alpha = 255)
+}
+mtext("Head Start number of correct responses by item type", side = 3, outer = TRUE, line = 0.4)
+par(op)
+```
+
+```{r, sr_n_correct_block_hs, fig.height=7, fig.width=10, echo=FALSE}
+op <- par(mfrow = c(2, 3), mar = c(4, 3.6, 2.2, 0.5), oma = c(0, 0, 2.2, 0))
+for (block_name in colnames(n_correct_block_hs)) {
+  sr_score_hist(n_correct_block_hs[, block_name],
+    rep("Pre-K", nrow(n_correct_block_hs)), correct_group_hs, correct_fill,
+    panel_title = block_name,
+    show_legend = FALSE,
+    score_line = 2.3, session_line = 2.2, title_line = 0.4,
+    score_cex = 0.8,
+    tick_by = 1, show_curve = FALSE,
+    bar_border = "black", bar_alpha = 255)
+}
+mtext("Head Start number of correct responses by block", side = 3, outer = TRUE, line = 0.4, cex=1.3)
+par(op)
+```
+
+```{r, sr_acc_by_time_hs, fig.height=4.5, fig.width=9, echo=FALSE}
+op <- par(mfrow = c(1, 2))
+
+plot(NA, xlim = range(c(0, sr_metrics_hs[ , "total_time"]), na.rm = TRUE),
+     ylim = c(0, 1), axes = FALSE, ann = FALSE)
+points(sr_metrics_hs[ , "total_time"], sr_metrics_hs[ , "mean_afc"],
+       pch = 19, col = "#4C78A8")
+axis(1, las = 1, line = 0)
+axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+mtext("Total time (seconds)", side = 1, line = 2.5)
+mtext("Four-choice accuracy", side = 2, line = 2.5)
+mtext("Head Start four-choice accuracy and time on task", side = 3, line = 1)
+
+plot(NA, xlim = range(c(0, sr_metrics_hs[ , "total_time"]), na.rm = TRUE),
+  ylim = c(0, n_items), axes = FALSE, ann = FALSE)
+points(sr_metrics_hs[ , "total_time"], sr_metrics_hs[ , "n_answered"],
+  pch = 19, col = "#4C78A8")
+axis(1, las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Total time (seconds)", side = 1, line = 2.5)
+mtext("Items answered", side = 2, line = 2.5)
+mtext("Head Start items answered and time on task", side = 3, line = 1)
+par(op)
+```
+
+### Accuracy by item type
+
+The next table shows the mean accuracy for each Head Start item type. Select-all, scene, and four-choice means are averages of 0/1 scores. On a select-all item, 1 means every target is still selected and no distractor is still selected.
+
+```{r, sr_accuracy_summary_hs, echo=FALSE}
+acc_summary_hs <- rbind(
+  sr_metric_summary(sr_metrics_hs[ , "mean_select"],
+    "Select-all accuracy"),
+  sr_metric_summary(sr_metrics_hs[ , "mean_scene"], "One-object scene accuracy"),
+  sr_metric_summary(sr_metrics_hs[ , "mean_afc"], "Four-choice accuracy"),
+  sr_metric_summary(sr_metrics_hs[ , "mean_all"],
+    "All answered items")
+)
+
+cat("Head Start accuracy summaries (N = ", nrow(sr_metrics_hs), " sessions)\n\n", sep = "")
+print(acc_summary_hs, row.names = FALSE)
+```
+
+# Item analysis
+
+## Accuracy by item
+
+The next table shows the mean score on each Head Start item, in screen order. N is the number of sessions with a score on that item. Missing is the number of kept sessions with no score on that item. SD is the standard deviation of those scores.
+
+```{r, sr_item_accuracy_table_hs, echo=FALSE}
+item_type_hs <- rep("Four-choice", length(sr_hs_item_order))
+item_type_hs[sr_hs_item_order %in% hs_select_items] <- "Select-all"
+item_type_hs[sr_hs_item_order %in% hs_scene_items] <- "Scene"
+item_tab_hs <- NULL
+for (item_i in seq_along(sr_hs_item_order)) {
+  item_tab_hs <- rbind(item_tab_hs, sr_metric_summary(
+    trajectory_hs[ , sr_hs_item_order[item_i]], sr_hs_item_order[item_i]))
+}
+item_tab_hs <- data.frame(
+  Item = item_tab_hs[ , "Metric"],
+  Type = item_type_hs,
+  item_tab_hs[ , c("N", "Missing", "Mean", "SD")],
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+
+cat("Head Start accuracy by item, in screen order (N = ", nrow(trajectory_hs),
+  " sessions)\n\n", sep = "")
+print(item_tab_hs, row.names = FALSE)
+```
+
+```{r, sr_item_accuracy_plot_hs, fig.height=6.5, fig.width=14, echo=FALSE}
+item_mean_hs <- item_tab_hs[ , "Mean"]
+type_cols <- c(
+  "Select-all" = "#54A24B",
+  "Scene" = "#F58518",
+  "Four-choice" = "#4C78A8"
+)
+alpha_order_hs <- order(sr_hs_item_order)
+alpha_item_hs <- sr_hs_item_order[alpha_order_hs]
+alpha_mean_hs <- item_mean_hs[alpha_order_hs]
+alpha_type_hs <- item_type_hs[alpha_order_hs]
+
+op <- par(mfrow = c(1, 2), mar = c(4.2, 7.2, 4.2, 1))
+y_at_hs <- rev(seq_along(sr_hs_item_order))
+plot(NA, xlim = c(0, 1), ylim = c(0.4, length(sr_hs_item_order) + 0.6),
+  axes = FALSE, ann = FALSE)
+ok_hs <- is.finite(item_mean_hs)
+rect(0, y_at_hs[ok_hs] - 0.35, item_mean_hs[ok_hs], y_at_hs[ok_hs] + 0.35,
+  col = type_cols[item_type_hs[ok_hs]], border = "black")
+axis(1, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+axis(2, at = y_at_hs, labels = sr_hs_item_order, las = 1, line = 0)
+mtext("Mean score", side = 1, line = 2.5)
+mtext("Head Start item accuracy in screen order", side = 3, line = 1.2, cex=1.5)
+legend("top", legend = names(type_cols), fill = type_cols, horiz = TRUE,
+  bty = "n", cex = 0.75, xpd = NA, inset = c(0, -0.02))
+
+bar_at_hs <- rev(seq_along(alpha_item_hs))
+plot(NA, xlim = c(0, 1), ylim = c(0.4, length(alpha_item_hs) + 0.6),
+  axes = FALSE, ann = FALSE)
+has_mean_hs <- is.finite(alpha_mean_hs)
+rect(0, bar_at_hs[has_mean_hs] - 0.35, alpha_mean_hs[has_mean_hs], bar_at_hs[has_mean_hs] + 0.35,
+  col = type_cols[alpha_type_hs[has_mean_hs]], border = "black")
+axis(1, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+axis(2, at = bar_at_hs, labels = alpha_item_hs, las = 1, line = 0)
+mtext("Mean score", side = 1, line = 2.5)
+mtext("Head Start item accuracy in alphabetical order", side = 3, line = 1.2, cex=1.5)
+legend("top", legend = names(type_cols), fill = type_cols, horiz = TRUE,
+  bty = "n", cex = 0.75, xpd = NA, inset = c(0, -0.02))
+par(op)
+```
+
+## Response distribution by item
+
+### Four-choice
+
+The following table shows the counts and percentages of responses observed for each Head Start four-choice item. The ticks identify the correct response.
+
+```{r, sr_item_afc_choices_hs, echo=FALSE}
+place_levels <- c("far_left", "middle_left", "middle_right", "far_right")
+place_label <- c("far_L", "mid_L", "mid_R", "far_R")
+afc_count_hs <- data.frame(Place = c(place_label, "Total"), stringsAsFactors = FALSE)
+afc_pct_hs <- data.frame(Place = place_label, stringsAsFactors = FALSE)
+for (one_item in hs_afc_items) {
+  item_rows <- afc_long_hs[, "scir_item_num"] %in% one_item
+  place_counts <- table(factor(
+    afc_long_hs[item_rows, "scir_afc4_position"],
+    levels = place_levels
+  ))
+  count_num <- as.integer(place_counts)
+  count_cell <- sprintf("%3d", count_num)
+  key_place <- unname(sr_afc_position[one_item])
+  key_row <- !is.na(key_place) & place_levels == key_place
+  count_cell[key_row] <- paste0("\u2713", count_cell[key_row])
+  count_cell[!key_row] <- paste0(" ", count_cell[!key_row])
+  total_n <- sum(count_num)
+  afc_count_hs[, one_item] <- c(count_cell, paste0(" ", sprintf("%3d", total_n)))
+  pct_cell <- rep("", length(count_num))
+  if (total_n > 0) {
+    pct_num <- 100 * count_num / total_n
+    pct_cell <- sprintf("%5.1f", pct_num)
+    pct_cell[key_row] <- paste0("\u2713", trimws(pct_cell[key_row]))
+    pct_cell[!key_row] <- paste0(" ", pct_cell[!key_row])
+  }
+  afc_pct_hs[, one_item] <- pct_cell
+}
+cat("Head Start four-choice screen place, counts\n",
+  paste(capture.output(print(afc_count_hs, row.names = FALSE)), collapse = "\n"),
+  "\n\nHead Start four-choice screen place, percent of that item's responses\n",
+  paste(capture.output(print(afc_pct_hs, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+```
+
+The figure below shows the response distribution for each Head Start four-choice item (one panel per item). The box marks the correct response.
+
+```{r, sr_item_afc_choices_plot_hs, fig.height=11, fig.width=10, echo=FALSE}
+afc_plot_items_hs <- sort(hs_afc_items)
+
+n_place <- length(place_levels)
+n_col_hs <- 3
+n_panel_hs <- length(afc_plot_items_hs)
+n_row_hs <- ceiling(n_panel_hs / n_col_hs)
+group_width <- 0.84
+
+op <- par(mfrow = c(n_row_hs, n_col_hs), oma = c(2.2, 2.4, 2.4, 0.4))
+for (panel_i in seq_len(n_row_hs * n_col_hs)) {
+  panel_col <- ((panel_i - 1) %% n_col_hs) + 1
+  if (panel_col == 1) {
+    par(mar = c(1.8, 2.8, 0.25, 0.25))
+  } else {
+    par(mar = c(1.8, 0.45, 0.25, 0.25))
+  }
+  if (panel_i > n_panel_hs) {
+    plot.new()
+    next
+  }
+  one_item <- afc_plot_items_hs[panel_i]
+  item_hit <- afc_long_hs[, "scir_item_num"] %in% one_item &
+    afc_long_hs[, "scir_afc4_position"] %in% place_levels
+  item_place <- as.character(afc_long_hs[item_hit, "scir_afc4_position"])
+  n_choice <- length(item_place)
+
+  plot(NA, xlim = c(0.4, n_place + 0.6), ylim = c(0, 1.1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  for(place_i in seq_len(n_place)){
+    place_name <- place_levels[place_i]
+    place_prop <- 0
+    if (n_choice > 0) {
+      place_prop <- sum(item_place %in% place_name) / n_choice
+    }
+    bar_left <- place_i - group_width / 2
+    bar_right <- place_i + group_width / 2
+    rect(bar_left, 0, bar_right, place_prop,
+      col = "#F09B59", border = NA)
+    if (n_choice > 0) {
+      text((bar_left + bar_right) / 2, place_prop,
+        sprintf("%.1f%%", 100 * place_prop),
+        srt = 90, adj = c(-0.1, 0.5), cex = 0.6, xpd = TRUE)
+    }
+  }
+  key_place <- unname(sr_afc_position[one_item])
+  key_i <- match(key_place, place_levels)
+  if (length(key_i) == 1 && !is.na(key_i)) {
+    rect(key_i - group_width / 2 - 0.03, 0,
+      key_i + group_width / 2 + 0.03, 1.09,
+      border = "black", col = NA, lwd = 2.2)
+  }
+  axis(1, at = seq_len(n_place), labels = place_label, las = 1, line = 0,
+    cex.axis = 0.65)
+  if (panel_col == 1) {
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0, cex.axis = 0.7)
+  }
+  mtext(one_item, side = 3, line = -3, cex = 1)
+}
+mtext("Proportion of choices", side = 2, outer = TRUE, line = 0.8)
+mtext("Screen place", side = 1, outer = TRUE, line = 0.6)
+mtext("Head Start four-choice choices", side = 3, outer = TRUE, line = 0.8,
+  adj = 0)
+par(op)
+```
+
+### One-object scene
+
+The following table shows the counts and percentages of responses observed for each Head Start scene item. The ticks identify the correct response.
+
+```{r, sr_item_scene_choices_hs, echo=FALSE}
+plant_rows_hs <- character(0)
+for (one_item in hs_scene_items) {
+  plant_rows_hs <- c(plant_rows_hs, sr_scene_layout[[one_item]][, "object_name"])
+}
+scene_count_hs <- data.frame(Plant = c(plant_rows_hs, "Total"), stringsAsFactors = FALSE)
+scene_pct_hs <- data.frame(Plant = plant_rows_hs, stringsAsFactors = FALSE)
+for (one_item in hs_scene_items) {
+  item_hit <- scene_long_hs[, "scir_item_num"] %in% one_item
+  item_stem <- sr_object_stem(scene_long_hs[item_hit, "scir_selection_4"])
+  on_screen <- sr_object_stem(sr_scene_layout[[one_item]][, "object_name"])
+  count_num <- integer(length(plant_rows_hs))
+  for (plant_i in seq_along(plant_rows_hs)) {
+    count_num[plant_i] <- sum(item_stem %in% sr_object_stem(plant_rows_hs[plant_i]), na.rm = TRUE)
+  }
+  total_n <- sum(item_hit & !is.na(scene_long_hs[, "scir_selection_4"]) &
+    nzchar(as.character(scene_long_hs[, "scir_selection_4"])))
+  key_stem <- unname(sr_scene_object[one_item])
+  count_cell <- sprintf("%3d", count_num)
+  pct_num <- 100 * count_num / total_n
+  pct_cell <- sprintf("%5.1f", pct_num)
+  for (plant_i in seq_along(plant_rows_hs)) {
+    plant_stem <- sr_object_stem(plant_rows_hs[plant_i])
+    is_key <- !is.na(key_stem) && plant_stem == key_stem
+    is_here <- plant_stem %in% on_screen || count_num[plant_i] > 0
+    if (!is_here) {
+      count_cell[plant_i] <- ""
+      pct_cell[plant_i] <- ""
+    }else if(is_key){
+      count_cell[plant_i] <- paste0("\u2713", count_cell[plant_i])
+      pct_cell[plant_i] <- paste0("\u2713", pct_cell[plant_i])
+    }else{
+      count_cell[plant_i] <- paste0(" ", count_cell[plant_i])
+      pct_cell[plant_i] <- paste0(" ", pct_cell[plant_i])
+    }
+  }
+  scene_count_hs[, one_item] <- c(count_cell, paste0(" ", sprintf("%3d", total_n)))
+  scene_pct_hs[, one_item] <- pct_cell
+}
+cat("Head Start one-object scene plant, counts\n",
+  paste(capture.output(print(scene_count_hs, row.names = FALSE)), collapse = "\n"),
+  "\n\nHead Start one-object scene plant, percent of that item's responses\n",
+  paste(capture.output(print(scene_pct_hs, row.names = FALSE)), collapse = "\n"),
+  "\n", sep = "")
+```
+
+The figure below shows the response distribution for each Head Start scene item (one panel per item). The box marks the correct object.
+
+```{r, sr_item_scene_choices_plot_hs, fig.height=7, fig.width=11, echo=FALSE}
+n_col_hs <- 2
+n_panel_hs <- length(hs_scene_items)
+n_row_hs <- ceiling(n_panel_hs / n_col_hs)
+group_width <- 0.84
+
+op <- par(mfrow = c(n_row_hs, n_col_hs), oma = c(1.2, 2.6, 2.4, 0.4))
+for (panel_i in seq_len(n_row_hs * n_col_hs)) {
+  panel_col <- ((panel_i - 1) %% n_col_hs) + 1
+  if (panel_col == 1) {
+    par(mar = c(3.9, 3.0, 0.85, 0.4))
+  } else {
+    par(mar = c(3.9, 0.5, 0.85, 0.4))
+  }
+  if (panel_i > n_panel_hs) {
+    plot.new()
+    next
+  }
+  one_item <- hs_scene_items[panel_i]
+  item_hit <- scene_long_hs[, "scir_item_num"] %in% one_item
+  item_raw <- as.character(scene_long_hs[item_hit, "scir_selection_4"])
+  item_stem <- sr_object_stem(item_raw)
+  plant_name <- sr_scene_layout[[one_item]][, "object_name"]
+  plant_stem <- sr_object_stem(plant_name)
+  n_plant <- length(plant_name)
+  plant_label <- vapply(plant_name, scene_plant_lines, character(1))
+  n_choice <- sum(nzchar(item_stem))
+
+  plot(NA, xlim = c(0.35, n_plant + 0.65), ylim = c(0, 1.1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  for (plant_i in seq_len(n_plant)) {
+    place_prop <- 0
+    if (n_choice > 0) {
+      place_prop <- sum(item_stem %in% plant_stem[plant_i]) / n_choice
+    }
+    bar_left <- plant_i - group_width / 2
+    bar_right <- plant_i + group_width / 2
+    rect(bar_left, 0, bar_right, place_prop,
+      col = "#F09B59", border = NA)
+    if (n_choice > 0) {
+      text((bar_left + bar_right) / 2, place_prop,
+        sprintf("%.1f%%", 100 * place_prop),
+        srt = 90, adj = c(-0.1, 0.5), cex = 0.6, xpd = TRUE)
+    }
+  }
+  key_stem <- unname(sr_scene_object[one_item])
+  key_i <- match(key_stem, plant_stem)
+  if (length(key_i) == 1 && !is.na(key_i)) {
+    rect(key_i - group_width / 2 - 0.03, 0,
+      key_i + group_width / 2 + 0.03, 1.09,
+      border = "black", col = NA, lwd = 2.2)
+  }
+  axis(1, at = seq_len(n_plant), labels = FALSE, line = -0.5)
+  text(seq_len(n_plant), -0.06, labels = plant_label,
+    adj = c(0.5, 1), cex = 0.72, xpd = TRUE)
+  if (panel_col == 1) {
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0, cex.axis = 0.8)
+  }
+  mtext(one_item, side = 3, line = 0.05, cex = 0.9)
+}
+mtext("Proportion of choices", side = 2, outer = TRUE, line = 0.9)
+mtext("Head Start one-object scene choices", side = 3, outer = TRUE, line = 0.8,
+  adj = 0)
+par(op)
+```
+
+### Select-all
+
+A child scores 1 only when every target is still selected and no distractor is still selected. The three select-all items are the same screens used on the 22-item task.
+
+- `B1-Q2` asks for the red flowers
+- `B1-Q3` asks for the red flowers with pollen
+- `B1-Q4` asks for any flower with pollen
+
+The following figure identifies which objects were selected at submit.
+
+```{r, sr_item_select_objects_hs, fig.height=13, fig.width=14, echo=FALSE}
+n_panel_hs <- length(hs_select_items)
+group_width <- 0.78
+box_pad <- 0.03
+edge_pad <- 0.22
+
+op <- par(mfrow = c(n_panel_hs, 1), oma = c(1.2, 2.6, 2.4, 0.35))
+for (panel_i in seq_len(n_panel_hs)) {
+  par(mar = c(3.8, 2.6, 0.1, 0.35))
+  one_item <- hs_select_items[panel_i]
+  item_stem <- tolower(gsub("-", "_", one_item))
+  object_name <- sr_select_objects[[one_item]]
+  object_stem <- sr_object_stem(object_name)
+  object_cols <- paste0(item_stem, "_", object_stem)
+  n_object <- length(object_stem)
+  object_label <- vapply(object_name, scene_plant_lines, character(1))
+
+  object_mat <- as.matrix(select_response_hs[, object_cols, drop = FALSE])
+  mode(object_mat) <- "numeric"
+  reached <- rowSums(!is.na(object_mat)) > 0
+  object_mat <- object_mat[reached, , drop = FALSE]
+  n_choice <- nrow(object_mat)
+
+  half_group <- group_width / 2
+  plot(NA, xlim = c(1 - half_group - box_pad - edge_pad,
+      n_object + half_group + box_pad + edge_pad),
+    ylim = c(0, 1.1), xaxs = "i", yaxs = "i",
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  for (object_i in seq_len(n_object)) {
+    still_prop <- 0
+    if (n_choice > 0) {
+      still_prop <- sum(object_mat[ , object_i] %in% 1) / n_choice
+    }
+    bar_left <- object_i - group_width / 2
+    bar_right <- object_i + group_width / 2
+    rect(bar_left, 0, bar_right, still_prop,
+      col = "#F09B59", border = NA)
+    if (n_choice > 0) {
+      text((bar_left + bar_right) / 2, still_prop,
+        sprintf("%.1f%%", 100 * still_prop),
+        srt = 90, adj = c(-0.1, 0.5), cex = 1, xpd = TRUE)
+    }
+  }
+  is_target <- sr_is_expected_object(one_item, object_stem)
+  for (object_i in which(is_target)) {
+    rect(object_i - half_group - box_pad, 0,
+      object_i + half_group + box_pad, 1.09,
+      border = "black", col = NA, lwd = 1.6)
+  }
+  axis(1, at = seq_len(n_object), labels = FALSE, line = 0)
+  text(seq_len(n_object), -0.03, labels = object_label,
+    adj = c(0.5, 1), cex = 0.9, xpd = TRUE)
+  axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0, cex.axis = 1.2)
+  mtext(one_item, side = 3, line = -5, cex = 1.5)
+}
+mtext("Proportion still selected", side = 2, outer = TRUE, line = 0.9)
+mtext("Head Start select-all objects still selected", side = 3, outer = TRUE,
+  line = 0.8, adj = 0)
+par(op)
+```
+
+The next figure shows how often each set size of target or distractor objects was selected at submit. Any selection with more than 6 objects is merged into one cluster, `>6 (wrong)`.
+
+```{r, sr_item_select_count_hs, fig.height=13, fig.width=14, echo=FALSE}
+count_label <- character(13)
+for (count_k in 1:6) {
+  count_label[2 * count_k - 1] <- paste0(count_k, " (wrong)")
+  count_label[2 * count_k] <- paste0(count_k, " (targets)")
+}
+count_label[13] <- ">6 (wrong)"
+n_count <- length(count_label)
+full_slot <- 12L
+
+op <- par(mfrow = c(n_panel_hs, 1), oma = c(1.2, 2.6, 2.4, 0.35))
+for (panel_i in seq_len(n_panel_hs)) {
+  par(mar = c(3.8, 2.6, 0.1, 0.35))
+  one_item <- hs_select_items[panel_i]
+  item_stem <- tolower(gsub("-", "_", one_item))
+  object_stem <- sr_object_stem(sr_select_objects[[one_item]])
+  object_cols <- paste0(item_stem, "_", object_stem)
+  object_cols <- object_cols[object_cols %in% names(select_response_hs)]
+  object_stem <- sub(paste0("^", item_stem, "_"), "", object_cols)
+
+  object_mat <- as.matrix(select_response_hs[, object_cols, drop = FALSE])
+  mode(object_mat) <- "numeric"
+  reached <- rowSums(!is.na(object_mat)) > 0
+  object_mat <- object_mat[reached, , drop = FALSE]
+  n_choice <- nrow(object_mat)
+
+  is_target <- sr_is_expected_object(one_item, object_stem)
+  n_on <- rowSums(object_mat == 1, na.rm = TRUE)
+  n_target_on <- rowSums(object_mat[, is_target, drop = FALSE] == 1, na.rm = TRUE)
+  all_right <- n_on > 0 & n_target_on == n_on
+  count_slot <- rep(NA_integer_, length(n_on))
+  for (count_k in 1:6) {
+    in_count <- n_on == count_k
+    count_slot[in_count & !all_right] <- 2 * count_k - 1
+    count_slot[in_count & all_right] <- 2 * count_k
+  }
+  count_slot[n_on > 6] <- n_count
+
+  plot(NA, xlim = c(1 - half_group - box_pad - edge_pad,
+      n_count + half_group + box_pad + edge_pad),
+    ylim = c(0, 1.1), xaxs = "i", yaxs = "i",
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  for (count_i in seq_len(n_count)) {
+    count_prop <- 0
+    if (n_choice > 0) {
+      count_prop <- sum(count_slot == count_i, na.rm = TRUE) / n_choice
+    }
+    bar_left <- count_i - group_width / 2
+    bar_right <- count_i + group_width / 2
+    rect(bar_left, 0, bar_right, count_prop,
+      col = "#F09B59", border = NA)
+    if (n_choice > 0 && count_prop > 0) {
+      text((bar_left + bar_right) / 2, count_prop,
+        sprintf("%.1f%%", 100 * count_prop),
+        srt = 90, adj = c(-0.1, 0.5), cex = 1, xpd = TRUE)
+    }
+  }
+  rect(full_slot - half_group - box_pad, 0,
+    full_slot + half_group + box_pad, 1.09,
+    border = "black", col = NA, lwd = 1.6)
+  axis(1, at = seq_len(n_count), labels = FALSE, line = 0)
+  text(seq_len(n_count), -0.03, labels = count_label,
+    adj = c(0.5, 1), cex = 0.9, xpd = TRUE)
+  axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0, cex.axis = 1.2)
+  mtext(one_item, side = 3, line = -5, cex = 1.5)
+}
+mtext("Proportion of responses", side = 2, outer = TRUE, line = 0.9)
+mtext("Head Start select-all selection count", side = 3, outer = TRUE,
+  line = 0.8, adj = 0)
+par(op)
+```
+
+The next figure shows the 10 most commonly observed sets of selected objects, and the proportion of children who selected that set. There is one figure per item.
+
+```{r, sr_item_select_sets_hs, fig.height=8, fig.width=8, echo=FALSE}
+q2_abbrev <- c(
+  red_flower_1 = "redF1", red_flower_2 = "redF2", red_flower_3 = "redF3",
+  red_tulip_1 = "redT1", red_tulip_2 = "redT2", red_tulip_3 = "redT3",
+  white_tulip_1 = "white1", white_tulip_2 = "white2",
+  purple_tulip = "purp1",
+  blueberry_blossom_1 = "blue1", blueberry_blossom_2 = "blue2",
+  blueberry_blossom_3 = "blue3", blueberry_blossom_4 = "blue4",
+  apple_1 = "apple1", apple_2 = "apple2", apple_3 = "apple3",
+  apple_4 = "apple4", apple_5 = "apple5"
+)
+q3_abbrev <- c(
+  red_flower_with_pollen_1 = "redFp1", red_flower_with_pollen_2 = "redFp2",
+  red_flower_with_pollen_3 = "redFp3", red_flower_with_pollen_4 = "redFp4",
+  red_tulip_with_pollen_1 = "redTp1", red_tulip_with_pollen_2 = "redTp2",
+  red_flower_1 = "redF1", red_flower_2 = "redF2",
+  red_tulip = "redT", white_tulip = "white1",
+  purple_crocus = "purp1",
+  pink_flower_with_pollen_1 = "pinkFp1", pink_flower_with_pollen_2 = "pinkFp2",
+  pink_flower_with_pollen_3 = "pinkFp3",
+  white_tulip_with_pollen = "whiteTp"
+)
+q4_abbrev <- c(
+  white_pollen_1 = "whitep1", white_pollen_2 = "whitep2",
+  orange_pollen_1 = "orangep1", orange_pollen_2 = "orangep2",
+  orange_pollen_3 = "orangep3", pink_pollen_1 = "pinkp1",
+  red_tulip = "redT", white_tulip = "whiteT",
+  white_3 = "white3", white_4 = "white4", white_5 = "white5",
+  pink_2 = "pink2", pink_3 = "pink3",
+  orange_4 = "orange4", orange_5 = "orange5",
+  blueberry_blossom_with_pollen_1 = "whitep1",
+  blueberry_blossom_with_pollen_2 = "whitep2",
+  orange_flower_with_pollen_1 = "orangep1",
+  orange_flower_with_pollen_2 = "orangep2",
+  orange_flower_with_pollen_3 = "orangep3",
+  pink_flower_with_pollen = "pinkp1",
+  blueberry_blossom_1 = "white3", blueberry_blossom_2 = "white4",
+  blueberry_blossom_3 = "white5",
+  strawberry_blossom_1 = "pink2", strawberry_blossom_2 = "pink3",
+  pomegranate_blossom_1 = "orange4", pomegranate_blossom_2 = "orange5"
+)
+set_abbrev <- list("B1-Q2" = q2_abbrev, "B1-Q3" = q3_abbrev, "B1-Q4" = q4_abbrev)
+label_cex <- 0.72
+pct_cex <- 0.85
+per_line <- 6
+
+line_in <- par("csi")
+right_lines <- strwidth("100.0%", units = "inches", cex = pct_cex) / line_in + 0.6
+op <- par(mar = par("mar"), oma = par("oma"))
+
+for (one_item in hs_select_items) {
+  item_stem <- tolower(gsub("-", "_", one_item))
+  object_stem <- sr_object_stem(sr_select_objects[[one_item]])
+  object_cols <- paste0(item_stem, "_", object_stem)
+  item_abbrev <- set_abbrev[[one_item]]
+  object_abbrev <- unname(item_abbrev[object_stem])
+  is_target_object <- sr_is_expected_object(one_item, object_stem)
+  n_target_object <- sum(is_target_object)
+
+  object_mat <- as.matrix(select_response_hs[, object_cols, drop = FALSE])
+  mode(object_mat) <- "numeric"
+  reached <- rowSums(!is.na(object_mat)) > 0
+  object_mat <- object_mat[reached, , drop = FALSE]
+
+  n_reached <- nrow(object_mat)
+  set_text <- character(n_reached)
+  set_kind <- rep("other", n_reached)
+  for (row_i in seq_len(n_reached)) {
+    still_on <- object_mat[row_i, ] %in% 1
+    n_target_on <- sum(still_on & is_target_object)
+    n_dist_on <- sum(still_on & !is_target_object)
+    if (!any(still_on)) {
+      set_text[row_i] <- "(none)"
+    } else if (all(still_on)) {
+      set_text[row_i] <- "ALL object selected"
+    } else {
+      set_text[row_i] <- paste(object_abbrev[still_on], collapse = " ")
+    }
+    if (n_dist_on == 0 && n_target_on == n_target_object && n_target_object > 0) {
+      set_kind[row_i] <- "correct"
+    }
+  }
+  set_kind_of <- set_kind
+  names(set_kind_of) <- set_text
+  set_kind_of <- set_kind_of[!duplicated(names(set_kind_of))]
+
+  shown <- sets_to_show(set_text, set_kind_of)
+  preview_label <- wrap_set_label(shown$name, per_line)
+  preview_line <- unlist(strsplit(preview_label, "\n", fixed = TRUE))
+  left_lines <- 4
+  if (length(preview_line) > 0) {
+    left_lines <- max(strwidth(preview_line, units = "inches", cex = label_cex)) / line_in + 0.8
+  }
+
+  par(mfrow = c(1, 1), oma = c(2.4, 0.3, 2.2, 0.3))
+  par(mar = c(2.2, left_lines, 1.8, right_lines))
+  show_n <- length(shown$name)
+  panel_title <- paste0(one_item, " (N = ", n_reached, ")")
+  top_name <- wrap_set_label(shown$name, per_line)
+  top_prop <- shown$count / n_reached
+  top_kind <- shown$kind
+  set_center <- show_n - seq_len(show_n) + 1
+  box_pad <- 0.04
+  plot(NA, xlim = c(0, 1), ylim = c(0.35, show_n + 0.65),
+    xaxs = "i", yaxs = "i", axes = FALSE, ann = FALSE)
+  abline(v = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  for (set_i in seq_len(show_n)) {
+    rect(0, set_center[set_i] - 0.35, top_prop[set_i], set_center[set_i] + 0.35,
+      col = "#F09B59", border = NA)
+  }
+  for (set_i in which(top_kind %in% "correct")) {
+    rect(0, set_center[set_i] - 0.35 - box_pad, 1,
+      set_center[set_i] + 0.35 + box_pad,
+      border = "black", col = NA, lwd = 1.6)
+  }
+  for (set_i in seq_len(show_n)) {
+    text(top_prop[set_i] + 0.012, set_center[set_i],
+      sprintf("%.1f%%", 100 * top_prop[set_i]),
+      adj = c(0, 0.5), cex = pct_cex, xpd = TRUE)
+  }
+  axis(1, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+  axis(2, at = set_center, labels = top_name, las = 1, line = 0, cex.axis = label_cex)
+  mtext(panel_title, side = 3, line = 0.35)
+  mtext("Proportion of responses", side = 1, outer = TRUE, line = 0.8)
+  mtext(paste0(one_item, " Head Start selection sets"), side = 3, outer = TRUE,
+    line = 0.6, adj = 0)
+}
+par(op)
+```
+
+# Correlations
+
+These figures are **tetrachoric correlations** among the 0/1 item scores, drawn with `corrplot`.
+
+**Note:** A tetrachoric correlation treats each 0/1 score as a cutoff on a hidden continuous skill score: a child scores 1 when that skill score is high enough, and 0 otherwise. For each pair of items, we keep the sessions scored on both items and count four outcomes: both incorrect, first incorrect and second correct, first correct and second incorrect, and both correct. If an outcome never occurred, that count is replaced with 0.5 (i.e. half of a session). The correlation is then estimated from those four counts.
+
+```{r, sr_cor_overall_hs, fig.height=10, fig.width=10, echo=FALSE}
+cor_score_hs <- trajectory_hs[, sr_hs_item_order, drop = FALSE]
+cor_all_hs <- sr_tet_cor(cor_score_hs)
+sr_corrplot(cor_all_hs, label_cex = 0.75,
+  panel_title = paste0("Head Start item correlations (N = ", cor_all_hs$n_scored, ")"))
+```
+
+# Reliability
+
+We report reliability looking at the sessions that have a score on every item in the set. The index reported is omega total, a measure of how much of the total-score variance is accounted for by one common factor. Each `omega_without` row uses those same sessions after the named item is taken out.
+
+```{r, sr_reliability_hs, echo=FALSE}
+omega_item_order_hs <- sr_hs_item_order
+one_answer_items_hs <- omega_item_order_hs[
+  omega_item_order_hs %in% c(hs_scene_items, hs_afc_items)]
+traj_mat_hs <- as.matrix(trajectory_hs[, omega_item_order_hs, drop = FALSE])
+mode(traj_mat_hs) <- "numeric"
+colnames(traj_mat_hs) <- omega_item_order_hs
+one_mat_hs <- traj_mat_hs[, one_answer_items_hs, drop = FALSE]
+
+sr_print_omega(traj_mat_hs, "Head Start trajectory")
+
+sr_print_omega(one_mat_hs, "Head Start scene and four-choice items")
+```
+
