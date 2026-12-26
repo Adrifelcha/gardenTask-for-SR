@@ -16,13 +16,10 @@ sr_omega_total <- function(score_mat) {
   mode(score_mat) <- "numeric"
   omega_value <- NA_real_
   # omega() notes that hierarchical omega is undefined for one factor.
-  junk_text <- tryCatch(
-    suppressMessages(suppressWarnings(capture.output(capture.output({
-      omega_fit <- psych::omega(score_mat, nfactors = 1, plot = FALSE, flip = FALSE)
-      omega_value <- unname(omega_fit[["omega.tot"]])
-    }, type = "message"), type = "output"))),
-    error = function(err) NA_character_
-  )
+  junk_text <- tryCatch(suppressMessages(suppressWarnings(capture.output(capture.output({
+                        omega_fit <- psych::omega(score_mat, nfactors = 1, plot = FALSE, flip = FALSE)
+                        omega_value <- unname(omega_fit[["omega.tot"]])}, type = "message"), type = "output"))),
+                        error = function(err) NA_character_)
   return(omega_value)
 }
 
