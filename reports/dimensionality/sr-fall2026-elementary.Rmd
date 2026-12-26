@@ -1,0 +1,1569 @@
+---
+title: |
+    | Garden Task for Scientific Reasoning
+    | Dimensionality Checks (Fall 2026)
+subtitle: Elementary (K to 3)
+author: "Adriana F. Chávez De la Peña"
+date: "`r format(Sys.time(), '%Y-%m-%d')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    toc_float: true
+    theme: flatly
+    highlight: tango
+    css: "../../src/css/report.css"
+fontsize: 11pt
+---
+
+# Overview
+
+This report outlines initial dimensionality checks for the Fall 2026 Elementary sample (kindergarten through grade 3) on the Garden task. It compares two scored item sets:
+
+- **All items**: every item in `sr_item_order` except `B6-Q6-1`.
+- **Without select-all**: the same set after removing the three select-all items (`B1-Q2`, `B1-Q3`, and `B1-Q4`).
+
+Item `B6-Q6-1` is excluded from both sets right away because many children appear to reach the keyed answer through an unintended strategy that fails on `B6-Q6-2` (as documented in `reports/data-exploration/sr-fall2026-elementary.Rmd`). Because `trajectory` stores binary 0/1 scores, each section presents tetrachoric and Pearson (phi) correlation analyses side by side. Pooled analyses come first, followed by grade-level breakdowns whenever the available sample meets the minimum threshold.
+
+# Setup
+
+```{r sr_dim_setup, echo=FALSE}
+# Fall 2026 Elementary dimensionality report sketch.
+# Figures are saved to output/figures with prefix f26_E_dim_.
+
+# Load the here package if not already installed.
+if (!requireNamespace("here", quietly = TRUE)) {
+  install.packages("here", repos = "https://cloud.r-project.org")
+}
+suppressPackageStartupMessages(library(here, quietly = TRUE))
+suppressMessages(here::i_am("reports/dimensionality/sr-fall2026-elementary.Rmd"))
+
+# Load shared packages, directories, and custom project helpers.
+# GPArotation supports oblimin rotation in psych::fa().
+package_list <- c("corrplot", "psych", "GPArotation")
+source(here::here("src", "script-routines", "set-pckgs-dirs.R"))
+
+# Grade band and analysis thresholds (adjust here if needed).
+report_grades <- c("K", "1", "2", "3")
+report_grade_label <- "kindergarten, grade 1, grade 2, and grade 3"
+grade_display <- c("K" = "K", "1" = "Grade 1", "2" = "Grade 2", "3" = "Grade 3")
+
+excluded_items <- c("B6-Q6-1")
+min_n_cor <- 10
+min_n_factor <- 30
+max_components <- 3
+max_factors <- 3
+loading_cutoff <- 0.30
+pa_iterations <- 100
+random_seed <- 2026
+
+# Load MAGIC processing helpers and task definitions.
+load_mjs <- TRUE
+source(file.path(.dir[["processing"]], "src", "00-set-up", "load-packages.R"))
+
+.tz <- "America/Los_Angeles"
+time_zone <- "America/Los_Angeles"
+
+source(file.path(.dir[["processing"]], "src", "0_MAGIC_Data_Processing_Functions.R"))
+source(file.path(.dir[["processing"]], "src", "01-data-processing", "merge_IDs.R"))
+source(file.path(.dir[["processing"]], "src", "scientific_reasoning.R"))
+
+# Configure figure output inside output/figures via .dir[["figures"]].
+fig_prefix <- "f26_E_dim_"
+knitr::opts_chunk$set(
+  fig.path = file.path(.dir[["figures"]], fig_prefix),
+  dev = "png",
+  dpi = 300,
+  warning = FALSE,
+  message = FALSE
+)
+options(width = 120)
+
+cat(strrep("-", 65), "\n",
+    "Setup completed successfully.\n",
+    "Grade band: ", report_grade_label, ".\n",
+    "Excluded items: ", paste(excluded_items, collapse = ", "), ".\n",
+    "Minimum N for correlations: ", min_n_cor,
+    " | for PCA/EFA: ", min_n_factor, ".\n",
+    strrep("-", 65), "\n", sep = "")
+```
+
+## Helper, auxiliary, and main functions
+
+All functions below use base R along with `psych` and `corrplot`. They are grouped into short helpers (single-step tasks), auxiliary routines (console formatting and base R graphics), and main routines (end-to-end checks for one item set).
+
+```{r sr_dim_functions, echo=FALSE}
+###########################################################################
+# Helper functions (single-step utilities)
+###########################################################################
+
+# Safely extract one numeric scalar from a vector or list slot.
+extract_scalar <- function(raw_value, element_pos = 1) {
+  if (is.null(raw_value) || length(raw_value) < element_pos) {
+    return(NA_real_)
+  }
+  num_val <- suppressWarnings(as.numeric(raw_value[[element_pos]]))
+  if (length(num_val) == 0 || !is.finite(num_val)) {
+    return(NA_real_)
+  }
+  num_val
+}
+
+# Format a p-value for compact console display.
+format_p_val <- function(p_value) {
+  if (!is.finite(p_value)) {
+    return("NA")
+  }
+  if (p_value < 0.001) {
+    return("< 0.001")
+  }
+  sprintf("%.3f", p_value)
+}
+
+# Convert selected columns to a numeric 0/1 matrix and flag constant items.
+prepare_score_matrix <- function(raw_df, item_names) {
+  present_items <- item_names[item_names %in% names(raw_df)]
+  raw_mat <- as.matrix(raw_df[, present_items, drop = FALSE])
+  mode(raw_mat) <- "numeric"
+  colnames(raw_mat) <- present_items
+
+  n_scored_rows <- sum(rowSums(is.finite(raw_mat)) > 0)
+  n_complete_rows <- sum(stats::complete.cases(raw_mat))
+
+  # Identify items with fewer than 2 non-missing values or zero variance.
+  col_sd <- apply(raw_mat, 2, function(col_vals) {
+    valid_vals <- col_vals[is.finite(col_vals)]
+    if (length(valid_vals) < 2) {
+      return(NA_real_)
+    }
+    stats::sd(valid_vals)
+  })
+  keep_flag <- is.finite(col_sd) & (col_sd > 0)
+  kept_items <- present_items[keep_flag]
+  dropped_items <- present_items[!keep_flag]
+  clean_mat <- raw_mat[, kept_items, drop = FALSE]
+
+  # Compute pairwise sample sizes among kept items.
+  if (ncol(clean_mat) >= 2) {
+    valid_indicator <- ifelse(is.finite(clean_mat), 1, 0)
+    pair_n_mat <- crossprod(valid_indicator)
+    pair_off_diag <- pair_n_mat[lower.tri(pair_n_mat)]
+    n_pair_min <- min(pair_off_diag)
+    n_pair_median <- stats::median(pair_off_diag)
+  } else {
+    pair_n_mat <- matrix(NA_integer_, nrow = 0, ncol = 0)
+    n_pair_min <- NA_real_
+    n_pair_median <- NA_real_
+  }
+
+  list(
+    raw_mat = raw_mat,
+    clean_mat = clean_mat,
+    kept_items = kept_items,
+    dropped_items = dropped_items,
+    n_rows = nrow(raw_mat),
+    n_scored = n_scored_rows,
+    n_complete = n_complete_rows,
+    n_pair_min = n_pair_min,
+    n_pair_median = n_pair_median,
+    pair_n_mat = pair_n_mat
+  )
+}
+
+# Count item pairs whose 2x2 table has at least one empty cell.
+count_empty_cell_pairs <- function(score_mat) {
+  n_col <- ncol(score_mat)
+  if (n_col < 2) {
+    return(0L)
+  }
+  empty_pairs <- 0L
+  for (first_idx in seq_len(n_col - 1)) {
+    first_col <- score_mat[, first_idx]
+    for (second_idx in seq.int(first_idx + 1, n_col)) {
+      second_col <- score_mat[, second_idx]
+      both_valid <- is.finite(first_col) & is.finite(second_col)
+      if (sum(both_valid) == 0) {
+        empty_pairs <- empty_pairs + 1L
+      } else {
+        cross_tab <- table(
+          factor(first_col[both_valid], levels = c(0, 1)),
+          factor(second_col[both_valid], levels = c(0, 1))
+        )
+        if (any(cross_tab == 0)) {
+          empty_pairs <- empty_pairs + 1L
+        }
+      }
+    }
+  }
+  empty_pairs
+}
+
+# Check positive definiteness and smooth the matrix when needed for PCA/EFA.
+smooth_if_needed <- function(cor_mat) {
+  item_labels <- colnames(cor_mat)
+  if (is.null(cor_mat) || nrow(cor_mat) < 2 || !all(is.finite(cor_mat))) {
+    return(list(
+      cor_analysis = cor_mat,
+      is_finite = FALSE,
+      is_pd_raw = FALSE,
+      was_smoothed = FALSE,
+      min_eig_raw = NA_real_,
+      min_eig_analysis = NA_real_
+    ))
+  }
+
+  sym_mat <- (cor_mat + t(cor_mat)) / 2
+  diag(sym_mat) <- 1
+  raw_eigs <- eigen(sym_mat, symmetric = TRUE, only.values = TRUE)$values
+  min_eig_raw <- min(raw_eigs)
+  is_pd_raw <- is.finite(min_eig_raw) && (min_eig_raw > 1e-6)
+
+  if (is_pd_raw) {
+    colnames(sym_mat) <- item_labels
+    rownames(sym_mat) <- item_labels
+    return(list(
+      cor_analysis = sym_mat,
+      is_finite = TRUE,
+      is_pd_raw = TRUE,
+      was_smoothed = FALSE,
+      min_eig_raw = min_eig_raw,
+      min_eig_analysis = min_eig_raw
+    ))
+  }
+
+  smoothed_mat <- tryCatch(
+    suppressWarnings(suppressMessages(psych::cor.smooth(sym_mat))),
+    error = function(err_obj) NULL
+  )
+  if (is.null(smoothed_mat) || !all(is.finite(smoothed_mat))) {
+    return(list(
+      cor_analysis = sym_mat,
+      is_finite = TRUE,
+      is_pd_raw = FALSE,
+      was_smoothed = FALSE,
+      min_eig_raw = min_eig_raw,
+      min_eig_analysis = min_eig_raw
+    ))
+  }
+
+  smoothed_mat <- (smoothed_mat + t(smoothed_mat)) / 2
+  diag(smoothed_mat) <- 1
+  colnames(smoothed_mat) <- item_labels
+  rownames(smoothed_mat) <- item_labels
+  min_eig_analysis <- min(eigen(smoothed_mat, symmetric = TRUE, only.values = TRUE)$values)
+
+  list(
+    cor_analysis = smoothed_mat,
+    is_finite = TRUE,
+    is_pd_raw = FALSE,
+    was_smoothed = TRUE,
+    min_eig_raw = min_eig_raw,
+    min_eig_analysis = min_eig_analysis
+  )
+}
+
+# Return average-linkage cluster order matching corrplot, or original order.
+get_cluster_order <- function(cor_mat) {
+  n_col <- ncol(cor_mat)
+  if (is.null(cor_mat) || n_col < 3 || !all(is.finite(cor_mat))) {
+    return(seq_len(n_col))
+  }
+  corrplot::corrMatOrder(cor_mat, order = "hclust", hclust.method = "average")
+}
+
+# Count clusters cut at distance 0.6 (matching the exploration report).
+count_cor_clusters <- function(cor_mat, height_cut = 0.6) {
+  if (is.null(cor_mat) || ncol(cor_mat) < 3 || !all(is.finite(cor_mat))) {
+    return(NULL)
+  }
+  dist_vals <- 1 - cor_mat
+  dist_vals[!is.finite(dist_vals)] <- 1
+  diag(dist_vals) <- 0
+  clust_obj <- stats::hclust(stats::as.dist(dist_vals), method = "average")
+  length(unique(stats::cutree(clust_obj, h = height_cut)))
+}
+
+# Build one summary row for the off-diagonal entries of a correlation matrix.
+summarize_off_diag <- function(cor_res) {
+  cor_mat <- cor_res$cor_raw
+  if (is.null(cor_mat) || nrow(cor_mat) < 2) {
+    return(data.frame(
+      Set = cor_res$set_label,
+      Method = cor_res$method_label,
+      Items = cor_res$n_items_kept,
+      Dropped = length(cor_res$dropped_items),
+      N_scored = cor_res$n_scored,
+      N_complete = cor_res$n_complete,
+      Pair_min = cor_res$n_pair_min,
+      Pair_med = cor_res$n_pair_median,
+      Min_r = NA_real_,
+      Med_r = NA_real_,
+      Mean_r = NA_real_,
+      Max_r = NA_real_,
+      Neg_pairs = NA_integer_,
+      Empty_2x2 = cor_res$empty_pairs,
+      Smoothed = cor_res$was_smoothed,
+      Min_eig = round(cor_res$min_eig_raw, 3),
+      stringsAsFactors = FALSE
+    ))
+  }
+
+  off_vals <- cor_mat[lower.tri(cor_mat)]
+  finite_vals <- off_vals[is.finite(off_vals)]
+  if (length(finite_vals) == 0) {
+    min_r <- NA_real_
+    med_r <- NA_real_
+    mean_r <- NA_real_
+    max_r <- NA_real_
+    neg_pairs <- NA_integer_
+  } else {
+    min_r <- round(min(finite_vals), 3)
+    med_r <- round(stats::median(finite_vals), 3)
+    mean_r <- round(mean(finite_vals), 3)
+    max_r <- round(max(finite_vals), 3)
+    neg_pairs <- sum(finite_vals < 0)
+  }
+
+  data.frame(
+    Set = cor_res$set_label,
+    Method = cor_res$method_label,
+    Items = cor_res$n_items_kept,
+    Dropped = length(cor_res$dropped_items),
+    N_scored = cor_res$n_scored,
+    N_complete = cor_res$n_complete,
+    Pair_min = cor_res$n_pair_min,
+    Pair_med = cor_res$n_pair_median,
+    Min_r = min_r,
+    Med_r = med_r,
+    Mean_r = mean_r,
+    Max_r = max_r,
+    Neg_pairs = neg_pairs,
+    Empty_2x2 = cor_res$empty_pairs,
+    Smoothed = cor_res$was_smoothed,
+    Min_eig = round(cor_res$min_eig_raw, 3),
+    stringsAsFactors = FALSE
+  )
+}
+
+###########################################################################
+# Auxiliary functions (plotting and console tables)
+###########################################################################
+
+# Draw a placeholder panel when a subset cannot be plotted.
+plot_empty_panel <- function(message_text, panel_title) {
+  plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+  graphics::text(0.5, 0.5, labels = message_text, cex = 0.9)
+  graphics::mtext(panel_title, side = 3, line = 0.8, cex = 0.95)
+}
+
+# Plot tetrachoric and Pearson correlation heatmaps side by side.
+# Both panels share the tetrachoric average-linkage order for direct comparison.
+plot_cor_pair <- function(tet_res, pear_res, panel_prefix, label_cex = 0.72) {
+  old_par <- graphics::par(no.readonly = TRUE)
+  on.exit(graphics::par(old_par))
+  graphics::par(mfrow = c(1, 2), oma = c(0, 0, 2.2, 0))
+
+  tet_ok <- isTRUE(tet_res$ok) && !is.null(tet_res$cor_raw) && all(is.finite(tet_res$cor_raw))
+  pear_ok <- isTRUE(pear_res$ok) && !is.null(pear_res$cor_raw) && all(is.finite(pear_res$cor_raw))
+
+  shared_order <- NULL
+  if (tet_ok) {
+    n_rect <- count_cor_clusters(tet_res$cor_raw, height_cut = 0.6)
+    corrplot::corrplot(
+      tet_res$cor_raw,
+      method = "color",
+      order = "hclust",
+      hclust.method = "average",
+      addrect = n_rect,
+      tl.col = "black",
+      tl.srt = 90,
+      tl.cex = label_cex,
+      cl.cex = 0.7,
+      mar = c(0, 0, 2.5, 0),
+      title = ""
+    )
+    tet_title <- paste0("Tetrachoric (N = ", tet_res$n_scored,
+                        ", items = ", tet_res$n_items_kept, ")")
+    graphics::mtext(tet_title, side = 3, line = 2.8, cex = 0.9)
+    shared_order <- colnames(tet_res$cor_raw)[get_cluster_order(tet_res$cor_raw)]
+  } else {
+    plot_empty_panel("Tetrachoric matrix unavailable", "Tetrachoric")
+  }
+
+  if (pear_ok) {
+    pear_mat <- pear_res$cor_raw
+    if (!is.null(shared_order) && all(shared_order %in% colnames(pear_mat))) {
+      pear_mat <- pear_mat[shared_order, shared_order, drop = FALSE]
+      order_note <- "same order as left"
+    } else {
+      order_note <- "screen order"
+    }
+    corrplot::corrplot(
+      pear_mat,
+      method = "color",
+      order = "original",
+      tl.col = "black",
+      tl.srt = 90,
+      tl.cex = label_cex,
+      cl.cex = 0.7,
+      mar = c(0, 0, 2.5, 0),
+      title = ""
+    )
+    pear_title <- paste0("Pearson / phi (", order_note, ")")
+    graphics::mtext(pear_title, side = 3, line = 2.8, cex = 0.9)
+  } else {
+    plot_empty_panel("Pearson matrix unavailable", "Pearson / phi")
+  }
+
+  graphics::mtext(panel_prefix, side = 3, outer = TRUE, line = 0.3, cex = 1.05, font = 2)
+}
+
+# Plot off-diagonal tetrachoric vs Pearson correlations to inspect attenuation.
+plot_cor_scatter <- function(tet_res, pear_res, panel_title) {
+  if (!isTRUE(tet_res$ok) || !isTRUE(pear_res$ok)) {
+    plot_empty_panel("Too few valid pairs to compare", panel_title)
+    return(invisible(NULL))
+  }
+  shared_items <- intersect(colnames(tet_res$cor_raw), colnames(pear_res$cor_raw))
+  if (length(shared_items) < 2) {
+    plot_empty_panel("Too few shared items to compare", panel_title)
+    return(invisible(NULL))
+  }
+  tet_sub <- tet_res$cor_raw[shared_items, shared_items, drop = FALSE]
+  pear_sub <- pear_res$cor_raw[shared_items, shared_items, drop = FALSE]
+  tet_vals <- tet_sub[lower.tri(tet_sub)]
+  pear_vals <- pear_sub[lower.tri(pear_sub)]
+  both_ok <- is.finite(tet_vals) & is.finite(pear_vals)
+  tet_vals <- tet_vals[both_ok]
+  pear_vals <- pear_vals[both_ok]
+
+  if (length(tet_vals) < 2) {
+    plot_empty_panel("Too few finite pairs to compare", panel_title)
+    return(invisible(NULL))
+  }
+
+  axis_lim <- c(-1, 1)
+  plot(
+    pear_vals, tet_vals,
+    type = "n",
+    xlim = axis_lim,
+    ylim = axis_lim,
+    xaxs = "i",
+    yaxs = "i",
+    ann = FALSE,
+    axes = FALSE
+  )
+  graphics::abline(h = 0, v = 0, col = "gray82", lty = 3)
+  graphics::abline(a = 0, b = 1, col = "gray45", lty = 2)
+  graphics::points(
+    pear_vals, tet_vals,
+    pch = 16,
+    cex = 0.85,
+    col = grDevices::adjustcolor("#2c7fb8", alpha.f = 0.6)
+  )
+  graphics::axis(1, at = seq(-1, 1, by = 0.5), las = 1, line = 0)
+  graphics::axis(2, at = seq(-1, 1, by = 0.5), las = 1, line = 0)
+  graphics::box(bty = "l")
+  graphics::mtext("Pearson (phi) correlation", side = 1, line = 2.4, cex = 0.85)
+  graphics::mtext("Tetrachoric correlation", side = 2, line = 2.6, cex = 0.85)
+  graphics::mtext(panel_title, side = 3, line = 0.9, cex = 0.95)
+
+  method_cor <- stats::cor(pear_vals, tet_vals)
+  graphics::legend(
+    "topleft",
+    legend = c(sprintf("r = %.3f (%d pairs)", method_cor, length(tet_vals)), "Identity line"),
+    lty = c(NA, 2),
+    pch = c(16, NA),
+    col = c("#2c7fb8", "gray45"),
+    bty = "n",
+    cex = 0.8
+  )
+}
+
+# Plot eigenvalues alongside parallel analysis reference curves in base R.
+plot_scree_parallel <- function(fact_res, panel_title) {
+  if (!isTRUE(fact_res$ok) || is.null(fact_res$eig_values)) {
+    plot_empty_panel("Eigenvalues unavailable", panel_title)
+    return(invisible(NULL))
+  }
+  eig_vals <- fact_res$eig_values
+  n_comp <- length(eig_vals)
+  comp_idx <- seq_len(n_comp)
+  pa_fit <- fact_res$pa_fit
+
+  all_curve_vals <- c(eig_vals, 1, 0)
+  has_pc_sim <- !is.null(pa_fit) && !is.null(pa_fit$pc.sim)
+  has_fa_vals <- !is.null(pa_fit) && !is.null(pa_fit$fa.values)
+  has_fa_sim <- !is.null(pa_fit) && !is.null(pa_fit$fa.sim)
+
+  if (has_pc_sim) all_curve_vals <- c(all_curve_vals, pa_fit$pc.sim)
+  if (has_fa_vals) all_curve_vals <- c(all_curve_vals, pa_fit$fa.values)
+  if (has_fa_sim) all_curve_vals <- c(all_curve_vals, pa_fit$fa.sim)
+
+  y_low <- floor(min(all_curve_vals, na.rm = TRUE) * 2) / 2
+  y_high <- max(2, ceiling(max(all_curve_vals, na.rm = TRUE) * 1.12))
+
+  plot(
+    comp_idx, eig_vals,
+    type = "n",
+    xlim = c(0.5, n_comp + 0.5),
+    ylim = c(y_low, y_high),
+    xaxs = "i",
+    yaxs = "i",
+    ann = FALSE,
+    axes = FALSE
+  )
+  graphics::abline(h = 1, col = "gray55", lty = 3)
+  if (y_low < 0) {
+    graphics::abline(h = 0, col = "gray80", lty = 1)
+  }
+
+  graphics::lines(comp_idx, eig_vals, col = "#1b4f72", lwd = 1.8)
+  graphics::points(comp_idx, eig_vals, col = "#1b4f72", pch = 16, cex = 0.85)
+
+  legend_labels <- c("PC observed")
+  legend_cols <- c("#1b4f72")
+  legend_lty <- c(1)
+  legend_pch <- c(16)
+
+  if (has_pc_sim) {
+    graphics::lines(seq_along(pa_fit$pc.sim), pa_fit$pc.sim, col = "#1b4f72", lty = 2, lwd = 1.3)
+    legend_labels <- c(legend_labels, "PC parallel (sim)")
+    legend_cols <- c(legend_cols, "#1b4f72")
+    legend_lty <- c(legend_lty, 2)
+    legend_pch <- c(legend_pch, NA)
+  }
+  if (has_fa_vals) {
+    graphics::lines(seq_along(pa_fit$fa.values), pa_fit$fa.values, col = "#b03a2e", lwd = 1.6)
+    graphics::points(seq_along(pa_fit$fa.values), pa_fit$fa.values, col = "#b03a2e", pch = 17, cex = 0.78)
+    legend_labels <- c(legend_labels, "FA observed")
+    legend_cols <- c(legend_cols, "#b03a2e")
+    legend_lty <- c(legend_lty, 1)
+    legend_pch <- c(legend_pch, 17)
+  }
+  if (has_fa_sim) {
+    graphics::lines(seq_along(pa_fit$fa.sim), pa_fit$fa.sim, col = "#b03a2e", lty = 2, lwd = 1.2)
+    legend_labels <- c(legend_labels, "FA parallel (sim)")
+    legend_cols <- c(legend_cols, "#b03a2e")
+    legend_lty <- c(legend_lty, 2)
+    legend_pch <- c(legend_pch, NA)
+  }
+
+  legend_labels <- c(legend_labels, "Kaiser (1.0)")
+  legend_cols <- c(legend_cols, "gray55")
+  legend_lty <- c(legend_lty, 3)
+  legend_pch <- c(legend_pch, NA)
+
+  graphics::axis(1, at = comp_idx, las = 1, line = 0, cex.axis = 0.8)
+  graphics::axis(2, las = 1, line = 0, cex.axis = 0.85)
+  graphics::box(bty = "l")
+  graphics::mtext("Component / factor number", side = 1, line = 2.4, cex = 0.85)
+  graphics::mtext("Eigenvalue", side = 2, line = 2.4, cex = 0.85)
+  graphics::mtext(panel_title, side = 3, line = 0.9, cex = 0.95)
+  graphics::legend(
+    "topright",
+    legend = legend_labels,
+    col = legend_cols,
+    lty = legend_lty,
+    pch = legend_pch,
+    bty = "n",
+    cex = 0.75
+  )
+}
+
+# Print a formatted loadings table in the console with small entries blanked.
+print_loadings_table <- function(load_mat, comm_vec, uniq_vec, item_type_map,
+                                 cutoff = 0.30, digits = 2) {
+  load_num <- unclass(as.matrix(load_mat))
+  item_names <- rownames(load_num)
+  out_df <- data.frame(
+    Item = item_names,
+    Type = unname(item_type_map[item_names]),
+    stringsAsFactors = FALSE
+  )
+  fmt_str <- paste0("%.", digits, "f")
+  for (col_idx in seq_len(ncol(load_num))) {
+    col_vals <- load_num[, col_idx]
+    formatted_col <- ifelse(
+      is.finite(col_vals) & abs(col_vals) >= cutoff,
+      sprintf(fmt_str, col_vals),
+      "."
+    )
+    out_df[, colnames(load_num)[col_idx]] <- formatted_col
+  }
+  out_df[, "h2"] <- round(as.numeric(comm_vec[item_names]), digits)
+  out_df[, "u2"] <- round(as.numeric(uniq_vec[item_names]), digits)
+  print(out_df, row.names = FALSE)
+}
+
+# Print the variance-accounted matrix from psych::principal() or psych::fa().
+print_variance_table <- function(vaccounted_mat, digits = 3) {
+  if (is.null(vaccounted_mat)) {
+    return(invisible(NULL))
+  }
+  var_df <- as.data.frame(round(vaccounted_mat, digits), stringsAsFactors = FALSE)
+  var_df <- cbind(Metric = rownames(vaccounted_mat), var_df)
+  rownames(var_df) <- NULL
+  print(var_df, row.names = FALSE)
+}
+
+# Extract one compact fit-summary row for an EFA solution.
+make_efa_fit_row <- function(fa_fit, n_fac, set_label, method_label, n_obs, was_smoothed) {
+  if (is.null(fa_fit)) {
+    return(data.frame(
+      Set = set_label,
+      Method = method_label,
+      Factors = n_fac,
+      N_obs = n_obs,
+      Smoothed = was_smoothed,
+      Cum_Var = NA_real_,
+      RMSR = NA_real_,
+      TLI = NA_real_,
+      RMSEA = NA_real_,
+      BIC = NA_real_,
+      df = NA_real_,
+      stringsAsFactors = FALSE
+    ))
+  }
+  cum_var <- NA_real_
+  if (!is.null(fa_fit$Vaccounted)) {
+    if ("Cumulative Var" %in% rownames(fa_fit$Vaccounted)) {
+      cum_var <- fa_fit$Vaccounted["Cumulative Var", ncol(fa_fit$Vaccounted)]
+    } else if ("Proportion Var" %in% rownames(fa_fit$Vaccounted)) {
+      cum_var <- sum(fa_fit$Vaccounted["Proportion Var", ])
+    }
+  }
+  data.frame(
+    Set = set_label,
+    Method = method_label,
+    Factors = n_fac,
+    N_obs = n_obs,
+    Smoothed = was_smoothed,
+    Cum_Var = round(extract_scalar(cum_var), 3),
+    RMSR = round(extract_scalar(fa_fit$rms), 3),
+    TLI = round(extract_scalar(fa_fit$TLI), 3),
+    RMSEA = round(extract_scalar(fa_fit$RMSEA, 1), 3),
+    BIC = round(extract_scalar(fa_fit$BIC), 2),
+    df = round(extract_scalar(fa_fit$dof), 0),
+    stringsAsFactors = FALSE
+  )
+}
+
+###########################################################################
+# Main functions (full analysis routines)
+###########################################################################
+
+# Summarize item-level missingness and accuracy for one item set.
+summarize_item_set <- function(raw_df, item_names, item_type_map) {
+  # Build the numeric score matrix and inspect coverage.
+  prep <- prepare_score_matrix(raw_df, item_names)
+  raw_mat <- prep$raw_mat
+  n_rows <- nrow(raw_mat)
+  tab_rows <- vector("list", ncol(raw_mat))
+
+  # Compute per-item counts, proportion correct, and standard deviation.
+  for (item_idx in seq_len(ncol(raw_mat))) {
+    item_name <- colnames(raw_mat)[item_idx]
+    col_vals <- raw_mat[, item_idx]
+    n_valid <- sum(is.finite(col_vals))
+    n_miss <- n_rows - n_valid
+    pct_miss <- if (n_rows > 0) round(100 * n_miss / n_rows, 1) else NA_real_
+    prop_corr <- if (n_valid > 0) round(mean(col_vals, na.rm = TRUE), 3) else NA_real_
+    item_sd <- if (n_valid >= 2) round(stats::sd(col_vals, na.rm = TRUE), 3) else NA_real_
+    flag_text <- ""
+    if (is.finite(prop_corr) && (prop_corr <= 0.05 || prop_corr >= 0.95)) {
+      flag_text <- "Extreme"
+    }
+    if (item_name %in% prep$dropped_items) {
+      flag_text <- "Constant"
+    }
+    tab_rows[[item_idx]] <- data.frame(
+      Item = item_name,
+      Type = unname(item_type_map[item_name]),
+      N_valid = n_valid,
+      N_miss = n_miss,
+      Pct_miss = pct_miss,
+      Prop_correct = prop_corr,
+      SD = item_sd,
+      Flag = flag_text,
+      stringsAsFactors = FALSE
+    )
+  }
+
+  item_table <- do.call(rbind, tab_rows)
+  list(prep = prep, item_table = item_table)
+}
+
+# Compute both tetrachoric and Pearson (phi) correlation bundles for one set.
+compute_cor_bundle <- function(raw_df, item_names, set_label, min_n = 10) {
+  # Prepare numeric matrix and drop constant items.
+  prep <- prepare_score_matrix(raw_df, item_names)
+  score_mat <- prep$clean_mat
+  n_kept <- ncol(score_mat)
+  empty_pairs <- count_empty_cell_pairs(score_mat)
+  can_run <- (prep$n_scored >= min_n) && (n_kept >= 2)
+
+  # Estimate pairwise tetrachoric correlations.
+  tet_raw <- NULL
+  if (can_run) {
+    tet_fit <- tryCatch({
+      fit_obj <- NULL
+      suppressWarnings(suppressMessages(
+        utils::capture.output(utils::capture.output({
+          fit_obj <- psych::tetrachoric(
+            score_mat,
+            correct = 0.5,
+            smooth = FALSE,
+            global = FALSE,
+            na.rm = TRUE,
+            delete = FALSE
+          )
+        }, type = "message"), type = "output")
+      ))
+      fit_obj
+    }, error = function(err_obj) NULL)
+
+    if (!is.null(tet_fit) && !is.null(tet_fit[["rho"]])) {
+      tet_raw <- as.matrix(tet_fit[["rho"]])
+      colnames(tet_raw) <- prep$kept_items
+      rownames(tet_raw) <- prep$kept_items
+      tet_raw[!is.finite(tet_raw)] <- NA_real_
+      diag(tet_raw) <- 1
+    }
+  }
+  tet_smooth <- smooth_if_needed(tet_raw)
+
+  # Estimate pairwise Pearson (phi) correlations.
+  pear_raw <- NULL
+  if (can_run) {
+    pear_raw <- tryCatch(
+      stats::cor(score_mat, use = "pairwise.complete.obs", method = "pearson"),
+      error = function(err_obj) NULL
+    )
+    if (!is.null(pear_raw)) {
+      pear_raw <- as.matrix(pear_raw)
+      colnames(pear_raw) <- prep$kept_items
+      rownames(pear_raw) <- prep$kept_items
+      pear_raw[!is.finite(pear_raw)] <- NA_real_
+      diag(pear_raw) <- 1
+    }
+  }
+  pear_smooth <- smooth_if_needed(pear_raw)
+
+  # Package tetrachoric and Pearson results with matching fields.
+  make_entry <- function(method_label, raw_mat, smooth_info) {
+    list(
+      ok = can_run && !is.null(raw_mat),
+      set_label = set_label,
+      method_label = method_label,
+      n_items_input = length(item_names),
+      n_items_kept = n_kept,
+      kept_items = prep$kept_items,
+      dropped_items = prep$dropped_items,
+      n_scored = prep$n_scored,
+      n_complete = prep$n_complete,
+      n_pair_min = prep$n_pair_min,
+      n_pair_median = prep$n_pair_median,
+      empty_pairs = empty_pairs,
+      cor_raw = raw_mat,
+      cor_analysis = smooth_info$cor_analysis,
+      is_finite = smooth_info$is_finite,
+      is_pd_raw = smooth_info$is_pd_raw,
+      was_smoothed = smooth_info$was_smoothed,
+      min_eig_raw = smooth_info$min_eig_raw,
+      min_eig_analysis = smooth_info$min_eig_analysis
+    )
+  }
+
+  list(
+    prep = prep,
+    tetrachoric = make_entry("Tetrachoric", tet_raw, tet_smooth),
+    pearson = make_entry("Pearson (phi)", pear_raw, pear_smooth)
+  )
+}
+
+# Run KMO, Bartlett's test, eigenvalues, parallel analysis, and VSS/MAP.
+run_factorability_checks <- function(cor_res, min_n = 30, n_iter_pa = 100,
+                                     seed_val = 2026) {
+  # Guard against small samples or incomplete correlation matrices.
+  if (!isTRUE(cor_res$ok) || !isTRUE(cor_res$is_finite) ||
+      cor_res$n_scored < min_n || cor_res$n_items_kept < 3) {
+    return(list(ok = FALSE, cor_res = cor_res))
+  }
+
+  cor_mat <- cor_res$cor_analysis
+  n_obs <- round(cor_res$n_pair_median)
+
+  # Compute KMO and Bartlett's test of sphericity.
+  kmo_fit <- tryCatch(
+    suppressWarnings(suppressMessages(psych::KMO(cor_mat))),
+    error = function(err_obj) NULL
+  )
+  bart_fit <- tryCatch(
+    suppressWarnings(suppressMessages(psych::cortest.bartlett(cor_mat, n = n_obs))),
+    error = function(err_obj) NULL
+  )
+
+  # Extract eigenvalues and compute Kaiser count and first-to-second ratio.
+  eig_values <- eigen(cor_mat, symmetric = TRUE, only.values = TRUE)$values
+  n_kaiser <- sum(eig_values > 1)
+  eig_ratio_1_2 <- if (length(eig_values) >= 2 && eig_values[2] > 0) {
+    eig_values[1] / eig_values[2]
+  } else {
+    NA_real_
+  }
+
+  # Run parallel analysis for both PCA and FA.
+  set.seed(seed_val)
+  pa_fit <- tryCatch({
+    fit_obj <- NULL
+    suppressWarnings(suppressMessages(
+      utils::capture.output(utils::capture.output({
+        fit_obj <- psych::fa.parallel(
+          cor_mat,
+          n.obs = n_obs,
+          fm = "minres",
+          fa = "both",
+          n.iter = n_iter_pa,
+          plot = FALSE
+        )
+      }, type = "message"), type = "output")
+    ))
+    fit_obj
+  }, error = function(err_obj) NULL)
+
+  # Run Velicer's MAP and VSS up to 6 factors (or fewer for small sets).
+  max_vss <- min(6L, cor_res$n_items_kept - 1L)
+  vss_fit <- tryCatch({
+    fit_obj <- NULL
+    suppressWarnings(suppressMessages(
+      utils::capture.output(utils::capture.output({
+        fit_obj <- psych::vss(
+          cor_mat,
+          n = max_vss,
+          rotate = "oblimin",
+          fm = "minres",
+          n.obs = n_obs,
+          plot = FALSE
+        )
+      }, type = "message"), type = "output")
+    ))
+    fit_obj
+  }, error = function(err_obj) NULL)
+
+  map_min_idx <- if (!is.null(vss_fit) && !is.null(vss_fit$map) &&
+                     any(is.finite(vss_fit$map))) {
+    which.min(vss_fit$map)
+  } else {
+    NA_integer_
+  }
+
+  summary_row <- data.frame(
+    Set = cor_res$set_label,
+    Method = cor_res$method_label,
+    N_obs = n_obs,
+    KMO = round(extract_scalar(kmo_fit$MSA), 3),
+    Bart_chi2 = round(extract_scalar(bart_fit$chisq), 1),
+    Bart_df = round(extract_scalar(bart_fit$df), 0),
+    Bart_p = format_p_val(extract_scalar(bart_fit$p.value)),
+    Eig1 = round(eig_values[1], 2),
+    Eig2 = round(eig_values[2], 2),
+    Ratio_1_2 = round(eig_ratio_1_2, 2),
+    Kaiser_gt1 = n_kaiser,
+    PA_comp = extract_scalar(pa_fit$ncomp),
+    PA_fact = extract_scalar(pa_fit$nfact),
+    MAP_min = map_min_idx,
+    stringsAsFactors = FALSE
+  )
+
+  list(
+    ok = TRUE,
+    cor_res = cor_res,
+    n_obs = n_obs,
+    kmo_fit = kmo_fit,
+    bart_fit = bart_fit,
+    eig_values = eig_values,
+    pa_fit = pa_fit,
+    vss_fit = vss_fit,
+    summary_row = summary_row
+  )
+}
+
+# Fit preliminary PCA solutions from 1 to max_comp components.
+run_pca_sequence <- function(cor_res, max_comp = 3, min_n = 30) {
+  # Check sample size and matrix readiness before fitting.
+  if (!isTRUE(cor_res$ok) || !isTRUE(cor_res$is_finite) ||
+      cor_res$n_scored < min_n || cor_res$n_items_kept < 3) {
+    return(list(ok = FALSE, n_obs = NA_integer_, fits = list()))
+  }
+  cor_mat <- cor_res$cor_analysis
+  n_obs <- round(cor_res$n_pair_median)
+  upper_comp <- min(max_comp, cor_res$n_items_kept - 1L)
+  fits <- list()
+
+  # Fit each component count (varimax rotation for 2 or more components).
+  for (comp_i in seq_len(upper_comp)) {
+    rot_method <- if (comp_i == 1L) "none" else "varimax"
+    fits[[as.character(comp_i)]] <- tryCatch(
+      suppressWarnings(suppressMessages(
+        psych::principal(cor_mat, nfactors = comp_i, n.obs = n_obs, rotate = rot_method)
+      )),
+      error = function(err_obj) NULL
+    )
+  }
+  list(ok = TRUE, n_obs = n_obs, fits = fits)
+}
+
+# Fit preliminary EFA solutions from 1 to max_fac factors.
+run_efa_sequence <- function(cor_res, max_fac = 3, min_n = 30, fm_method = "minres") {
+  # Check sample size and matrix readiness before fitting.
+  if (!isTRUE(cor_res$ok) || !isTRUE(cor_res$is_finite) ||
+      cor_res$n_scored < min_n || cor_res$n_items_kept < 3) {
+    return(list(ok = FALSE, n_obs = NA_integer_, fm_method = fm_method, fits = list()))
+  }
+  cor_mat <- cor_res$cor_analysis
+  n_obs <- round(cor_res$n_pair_median)
+  upper_fac <- min(max_fac, cor_res$n_items_kept - 1L)
+  fits <- list()
+
+  # Fit each factor count (oblimin rotation for 2 or more factors).
+  for (fac_i in seq_len(upper_fac)) {
+    rot_method <- if (fac_i == 1L) "none" else "oblimin"
+    fits[[as.character(fac_i)]] <- tryCatch(
+      suppressWarnings(suppressMessages(
+        psych::fa(
+          cor_mat,
+          nfactors = fac_i,
+          n.obs = n_obs,
+          fm = fm_method,
+          rotate = rot_method,
+          warnings = FALSE
+        )
+      )),
+      error = function(err_obj) NULL
+    )
+  }
+  list(ok = TRUE, n_obs = n_obs, fm_method = fm_method, fits = fits)
+}
+```
+
+# Data and sample
+
+We apply the Fall 2026 Elementary filtering used in `sr-fall2026-elementary.Rmd`: blank roster grades at Kai Ming and Wu Yee are labeled `Pre-K` and excluded, only grades `K`, `1`, `2`, and `3` are kept, and 17-item HeadStart1 sessions are dropped as invalid for elementary students.
+
+```{r sr_dim_load_data, echo=FALSE}
+sr_comp_file <- file.path(.dir[["processed"]], "sr_comp_26f_adri-lists.rds")
+id_list_file <- file.path(.dir[["processed"]], "idlist_26f.rds")
+
+sr_comp <- readRDS(sr_comp_file)
+id_list <- readRDS(id_list_file)
+
+sr_quit <- sr_comp[["sr_quit"]]
+trajectory <- sr_comp[["trajectory"]]
+trajectory_hs <- sr_comp[["trajectory_hs"]]
+if (is.null(trajectory_hs)) {
+  trajectory_hs <- data.frame(id = character(0), sr_date = character(0),
+                              stringsAsFactors = FALSE)
+}
+
+# Format roster IDs and tag blank grades at Head Start sites as Pre-K.
+id_list[, "id"] <- format_id(id_list[, "id"])
+head_start_sites <- c("Kai Ming", "Wu Yee")
+roster_school <- as.character(id_list[, "school_name"])
+roster_grade <- as.character(id_list[, "grade"])
+grade_blank <- is.na(roster_grade) | trimws(roster_grade) %in% ""
+id_list[grade_blank & (roster_school %in% head_start_sites), "grade"] <- "Pre-K"
+
+# Filter roster and sessions to grades K through 3.
+n_roster_all <- nrow(id_list)
+n_sessions_all <- nrow(trajectory)
+id_list <- id_list[as.character(id_list[, "grade"]) %in% report_grades, , drop = FALSE]
+rownames(id_list) <- NULL
+keep_id <- id_list[, "id"]
+
+sr_quit <- subset_KeepID(sr_quit, keep_id)
+trajectory <- subset_KeepID(trajectory, keep_id)
+trajectory_hs <- subset_KeepID(trajectory_hs, keep_id)
+
+# Drop 17-item HeadStart1 sessions for elementary children.
+n_sessions_after_grade <- nrow(trajectory)
+hs_drop_key <- paste(format_id(trajectory_hs[, "id"]),
+                     as.character(trajectory_hs[, "sr_date"]))
+n_hs_drop <- nrow(trajectory_hs)
+sr_quit <- subset_DropSession(sr_quit, hs_drop_key)
+trajectory <- subset_DropSession(trajectory, hs_drop_key)
+
+# Attach roster grade to each kept trajectory row.
+roster_match <- match(format_id(trajectory[, "id"]), id_list[, "id"])
+trajectory[, "grade"] <- as.character(id_list[roster_match, "grade"])
+
+n_unique_ids <- length(unique(format_id(trajectory[, "id"])))
+n_dup_ids <- nrow(trajectory) - n_unique_ids
+
+cat("Source file: sr_comp_26f_adri-lists.rds (modified ",
+    format(file.mtime(sr_comp_file), "%Y-%m-%d %H:%M"), ")\n",
+    "Roster rows kept: ", nrow(id_list), " of ", n_roster_all, "\n",
+    "Trajectory sessions after grade cut: ", n_sessions_after_grade,
+    " of ", n_sessions_all, "\n",
+    "17-item HeadStart1 sessions dropped: ", n_hs_drop, "\n",
+    "Sessions kept for analysis: ", nrow(trajectory),
+    " (unique IDs: ", n_unique_ids, "; repeated-ID rows: ", n_dup_ids, ")\n\n",
+    sep = "")
+
+# Print kept sessions by grade.
+grade_counts <- as.integer(table(factor(trajectory[, "grade"], levels = report_grades)))
+grade_summary <- data.frame(
+  Grade = c(unname(grade_display[report_grades]), "Total"),
+  Sessions = c(grade_counts, sum(grade_counts)),
+  Percent = c(round(100 * grade_counts / sum(grade_counts), 1), 100.0),
+  stringsAsFactors = FALSE
+)
+print(grade_summary, row.names = FALSE)
+```
+
+# Item sets and data checks
+
+The table below lists item-level missingness, proportion correct, and standard deviation across the pooled sample. Items with accuracy at or below `0.05` or at or above `0.95` are flagged as `Extreme` because sparse 2x2 cells can destabilize tetrachoric estimates. Constant items (zero variance) are dropped automatically before computing correlations and noted wherever that happens.
+
+```{r sr_dim_item_sets, echo=FALSE}
+# Map each item in sr_item_order to its response format.
+item_type_map <- stats::setNames(rep("AFC", length(sr_item_order)), sr_item_order)
+item_type_map[sr_scene_items] <- "Scene"
+item_type_map[sr_select_items] <- "Select"
+
+# Build the two item sets after excluding B6-Q6-1.
+all_items <- setdiff(sr_item_order, excluded_items)
+no_select_items <- setdiff(all_items, sr_select_items)
+
+item_sets <- list(
+  all = list(
+    short_label = "All (no B6-Q6-1)",
+    label = paste0("All items (", length(all_items), " items, excl. B6-Q6-1)"),
+    items = all_items
+  ),
+  no_select = list(
+    short_label = "No select-all",
+    label = paste0("Without select-all (", length(no_select_items), " items, excl. B6-Q6-1)"),
+    items = no_select_items
+  )
+)
+
+cat("Total items in sr_item_order: ", length(sr_item_order), "\n",
+    "Excluded: ", paste(excluded_items, collapse = ", "), "\n",
+    "Set 1 - ", item_sets$all$label, "\n",
+    "Set 2 - ", item_sets$no_select$label, "\n",
+    "Select-all items removed in Set 2: ", paste(sr_select_items, collapse = ", "),
+    "\n\n", sep = "")
+
+# Summarize pooled coverage and item stats for each set.
+pooled_desc <- list()
+for (set_key in names(item_sets)) {
+  set_info <- item_sets[[set_key]]
+  desc_res <- summarize_item_set(trajectory, set_info$items, item_type_map)
+  pooled_desc[[set_key]] <- desc_res
+  cat(set_info$label, " | scored rows: ", desc_res$prep$n_scored,
+      " | complete cases: ", desc_res$prep$n_complete,
+      " | pairwise N (min / median): ", desc_res$prep$n_pair_min,
+      " / ", desc_res$prep$n_pair_median, "\n", sep = "")
+}
+
+cat("\nPooled item descriptives (screen order, excl. B6-Q6-1)\n\n")
+print(pooled_desc$all$item_table, row.names = FALSE)
+```
+
+# Correlations
+
+## Pooled Elementary (K to 3)
+
+Pairwise tetrachoric correlations apply a `0.5` continuity correction whenever a 2x2 table contains an empty cell (`correct = 0.5, global = FALSE`). Pairwise Pearson correlations match the phi coefficient for 0/1 scores. For PCA and EFA, any matrix whose smallest eigenvalue falls at or below `1e-6` is smoothed with `psych::cor.smooth()` while keeping the raw matrix in the heatmaps and summary table below.
+
+```{r sr_dim_cor_pooled_compute, echo=FALSE}
+pooled_cor <- list()
+cor_summary_rows <- list()
+
+for (set_key in names(item_sets)) {
+  set_info <- item_sets[[set_key]]
+  bundle <- compute_cor_bundle(
+    trajectory,
+    set_info$items,
+    set_label = set_info$short_label,
+    min_n = min_n_cor
+  )
+  pooled_cor[[set_key]] <- bundle
+  cor_summary_rows[[length(cor_summary_rows) + 1L]] <- summarize_off_diag(bundle$tetrachoric)
+  cor_summary_rows[[length(cor_summary_rows) + 1L]] <- summarize_off_diag(bundle$pearson)
+
+  if (length(bundle$prep$dropped_items) > 0) {
+    cat("Note (", set_info$short_label, "): dropped constant items: ",
+        paste(bundle$prep$dropped_items, collapse = ", "), "\n", sep = "")
+  }
+}
+
+pooled_cor_summary <- do.call(rbind, cor_summary_rows)
+print(pooled_cor_summary, row.names = FALSE)
+```
+
+### Heatmaps (All items, excl. B6-Q6-1)
+
+```{r sr_dim_cor_heatmap_all, echo=FALSE, fig.width=14, fig.height=7}
+plot_cor_pair(
+  pooled_cor$all$tetrachoric,
+  pooled_cor$all$pearson,
+  panel_prefix = paste0("Pooled K to 3: ", item_sets$all$label),
+  label_cex = 0.72
+)
+```
+
+### Heatmaps (Without select-all, excl. B6-Q6-1)
+
+```{r sr_dim_cor_heatmap_noselect, echo=FALSE, fig.width=14, fig.height=7}
+plot_cor_pair(
+  pooled_cor$no_select$tetrachoric,
+  pooled_cor$no_select$pearson,
+  panel_prefix = paste0("Pooled K to 3: ", item_sets$no_select$label),
+  label_cex = 0.76
+)
+```
+
+### Tetrachoric vs Pearson comparison
+
+Because Pearson (phi) correlations are bounded by differences in item difficulty (proportion correct), plotting off-diagonal pairs shows how strongly tetrachoric correlations expand relative to phi.
+
+```{r sr_dim_cor_scatter_pooled, echo=FALSE, fig.width=11, fig.height=5}
+old_par <- par(no.readonly = TRUE)
+par(mfrow = c(1, 2), mar = c(4.0, 4.2, 2.5, 1.2))
+plot_cor_scatter(
+  pooled_cor$all$tetrachoric,
+  pooled_cor$all$pearson,
+  panel_title = item_sets$all$short_label
+)
+plot_cor_scatter(
+  pooled_cor$no_select$tetrachoric,
+  pooled_cor$no_select$pearson,
+  panel_title = item_sets$no_select$short_label
+)
+par(old_par)
+```
+
+## By-grade correlations
+
+Grades with at least `r min_n_cor` scored sessions are summarized below. Any constant item within a single grade is dropped from that grade's matrix and listed in the table.
+
+```{r sr_dim_cor_grade_compute, echo=FALSE}
+grade_cor <- list()
+grade_cor_rows <- list()
+dropped_notes <- character(0)
+
+for (grade_code in report_grades) {
+  grade_df <- trajectory[trajectory[, "grade"] %in% grade_code, , drop = FALSE]
+  grade_cor[[grade_code]] <- list()
+  for (set_key in names(item_sets)) {
+    set_info <- item_sets[[set_key]]
+    bundle <- compute_cor_bundle(
+      grade_df,
+      set_info$items,
+      set_label = paste0(unname(grade_display[grade_code]), " - ", set_info$short_label),
+      min_n = min_n_cor
+    )
+    grade_cor[[grade_code]][[set_key]] <- bundle
+    grade_cor_rows[[length(grade_cor_rows) + 1L]] <- summarize_off_diag(bundle$tetrachoric)
+    grade_cor_rows[[length(grade_cor_rows) + 1L]] <- summarize_off_diag(bundle$pearson)
+    if (length(bundle$prep$dropped_items) > 0) {
+      dropped_notes <- c(
+        dropped_notes,
+        paste0(unname(grade_display[grade_code]), " (", set_info$short_label, "): ",
+               paste(bundle$prep$dropped_items, collapse = ", "))
+      )
+    }
+  }
+}
+
+print(do.call(rbind, grade_cor_rows), row.names = FALSE)
+if (length(dropped_notes) > 0) {
+  cat("\nConstant items dropped within grade:\n",
+      paste0("- ", dropped_notes, collapse = "\n"), "\n", sep = "")
+}
+```
+
+### By-grade heatmaps (All items, excl. B6-Q6-1)
+
+```{r sr_dim_cor_grade_all, echo=FALSE, fig.width=14, fig.height=6.5}
+for (grade_code in report_grades) {
+  bundle <- grade_cor[[grade_code]]$all
+  if (isTRUE(bundle$tetrachoric$ok)) {
+    plot_cor_pair(
+      bundle$tetrachoric,
+      bundle$pearson,
+      panel_prefix = paste0(unname(grade_display[grade_code]), ": ", item_sets$all$label),
+      label_cex = 0.68
+    )
+  } else {
+    cat(unname(grade_display[grade_code]), ": skipped (fewer than ",
+        min_n_cor, " scored sessions).\n", sep = "")
+  }
+}
+```
+
+### By-grade heatmaps (Without select-all, excl. B6-Q6-1)
+
+```{r sr_dim_cor_grade_noselect, echo=FALSE, fig.width=14, fig.height=6.5}
+for (grade_code in report_grades) {
+  bundle <- grade_cor[[grade_code]]$no_select
+  if (isTRUE(bundle$tetrachoric$ok)) {
+    plot_cor_pair(
+      bundle$tetrachoric,
+      bundle$pearson,
+      panel_prefix = paste0(unname(grade_display[grade_code]), ": ", item_sets$no_select$label),
+      label_cex = 0.72
+    )
+  }
+}
+```
+
+# Factorability and dimensionality checks
+
+For each correlation matrix, we compute Kaiser-Meyer-Olkin (KMO) sampling adequacy, Bartlett's test of sphericity, eigenvalues (Kaiser criterion `> 1` and ratio of first to second eigenvalue), parallel analysis (`psych::fa.parallel()`, `r pa_iterations` iterations, seed `r random_seed`), and Velicer's MAP (`psych::vss()`). The median pairwise sample size is passed as `n.obs`.
+
+## Pooled Elementary (K to 3)
+
+```{r sr_dim_factorability_pooled, echo=FALSE}
+pooled_fact <- list()
+fact_rows <- list()
+
+for (set_key in names(item_sets)) {
+  pooled_fact[[set_key]] <- list()
+  for (method_key in c("tetrachoric", "pearson")) {
+    cor_res <- pooled_cor[[set_key]][[method_key]]
+    fact_res <- run_factorability_checks(
+      cor_res,
+      min_n = min_n_factor,
+      n_iter_pa = pa_iterations,
+      seed_val = random_seed
+    )
+    pooled_fact[[set_key]][[method_key]] <- fact_res
+    if (isTRUE(fact_res$ok)) {
+      fact_rows[[length(fact_rows) + 1L]] <- fact_res$summary_row
+    }
+  }
+}
+
+if (length(fact_rows) > 0) {
+  print(do.call(rbind, fact_rows), row.names = FALSE)
+} else {
+  cat("No pooled set met the minimum N for factorability checks.\n")
+}
+```
+
+### Per-item KMO (MSA)
+
+Items with MSA below `0.50` or `0.60` often share little common variance with the rest of the set.
+
+```{r sr_dim_kmo_items_pooled, echo=FALSE}
+for (set_key in names(item_sets)) {
+  set_info <- item_sets[[set_key]]
+  tet_kmo <- pooled_fact[[set_key]]$tetrachoric$kmo_fit
+  pear_kmo <- pooled_fact[[set_key]]$pearson$kmo_fit
+  if (!is.null(tet_kmo) || !is.null(pear_kmo)) {
+    cat("\n", set_info$label, "\n", sep = "")
+    item_list <- set_info$items
+    msa_tet <- if (!is.null(tet_kmo) && !is.null(tet_kmo$MSAi)) {
+      round(as.numeric(tet_kmo$MSAi[item_list]), 3)
+    } else {
+      rep(NA_real_, length(item_list))
+    }
+    msa_phi <- if (!is.null(pear_kmo) && !is.null(pear_kmo$MSAi)) {
+      round(as.numeric(pear_kmo$MSAi[item_list]), 3)
+    } else {
+      rep(NA_real_, length(item_list))
+    }
+    kmo_df <- data.frame(
+      Item = item_list,
+      Type = unname(item_type_map[item_list]),
+      MSA_tet = msa_tet,
+      MSA_phi = msa_phi,
+      stringsAsFactors = FALSE
+    )
+    print(kmo_df, row.names = FALSE)
+  }
+}
+```
+
+### Eigenvalues and parallel analysis scree plots
+
+```{r sr_dim_scree_pooled, echo=FALSE, fig.width=12, fig.height=9}
+old_par <- par(no.readonly = TRUE)
+par(mfrow = c(2, 2), mar = c(4.0, 4.0, 2.5, 1.2))
+plot_scree_parallel(
+  pooled_fact$all$tetrachoric,
+  paste0(item_sets$all$short_label, " | Tetrachoric")
+)
+plot_scree_parallel(
+  pooled_fact$all$pearson,
+  paste0(item_sets$all$short_label, " | Pearson (phi)")
+)
+plot_scree_parallel(
+  pooled_fact$no_select$tetrachoric,
+  paste0(item_sets$no_select$short_label, " | Tetrachoric")
+)
+plot_scree_parallel(
+  pooled_fact$no_select$pearson,
+  paste0(item_sets$no_select$short_label, " | Pearson (phi)")
+)
+par(old_par)
+```
+
+## By-grade factorability and dimensionality
+
+```{r sr_dim_factorability_grade, echo=FALSE}
+grade_fact <- list()
+grade_fact_rows <- list()
+
+for (grade_code in report_grades) {
+  grade_fact[[grade_code]] <- list()
+  for (set_key in names(item_sets)) {
+    grade_fact[[grade_code]][[set_key]] <- list()
+    for (method_key in c("tetrachoric", "pearson")) {
+      cor_res <- grade_cor[[grade_code]][[set_key]][[method_key]]
+      fact_res <- run_factorability_checks(
+        cor_res,
+        min_n = min_n_factor,
+        n_iter_pa = pa_iterations,
+        seed_val = random_seed
+      )
+      grade_fact[[grade_code]][[set_key]][[method_key]] <- fact_res
+      if (isTRUE(fact_res$ok)) {
+        grade_fact_rows[[length(grade_fact_rows) + 1L]] <- fact_res$summary_row
+      }
+    }
+  }
+}
+
+if (length(grade_fact_rows) > 0) {
+  print(do.call(rbind, grade_fact_rows), row.names = FALSE)
+} else {
+  cat("No individual grade met the minimum N (", min_n_factor,
+      ") for factorability checks.\n", sep = "")
+}
+```
+
+```{r sr_dim_scree_grade, echo=FALSE, fig.width=12, fig.height=8}
+for (grade_code in report_grades) {
+  any_grade_ok <- isTRUE(grade_fact[[grade_code]]$all$tetrachoric$ok) ||
+    isTRUE(grade_fact[[grade_code]]$all$pearson$ok) ||
+    isTRUE(grade_fact[[grade_code]]$no_select$tetrachoric$ok) ||
+    isTRUE(grade_fact[[grade_code]]$no_select$pearson$ok)
+  if (!any_grade_ok) {
+    next
+  }
+  old_par <- par(no.readonly = TRUE)
+  par(mfrow = c(2, 2), mar = c(4.0, 4.0, 2.5, 1.2), oma = c(0, 0, 1.6, 0))
+  plot_scree_parallel(
+    grade_fact[[grade_code]]$all$tetrachoric,
+    paste0(item_sets$all$short_label, " | Tetrachoric")
+  )
+  plot_scree_parallel(
+    grade_fact[[grade_code]]$all$pearson,
+    paste0(item_sets$all$short_label, " | Pearson (phi)")
+  )
+  plot_scree_parallel(
+    grade_fact[[grade_code]]$no_select$tetrachoric,
+    paste0(item_sets$no_select$short_label, " | Tetrachoric")
+  )
+  plot_scree_parallel(
+    grade_fact[[grade_code]]$no_select$pearson,
+    paste0(item_sets$no_select$short_label, " | Pearson (phi)")
+  )
+  mtext(paste0(unname(grade_display[grade_code]), ": Scree and parallel analysis"),
+        side = 3, outer = TRUE, line = 0.2, cex = 1.05, font = 2)
+  par(old_par)
+}
+```
+
+# Preliminary PCA
+
+Principal component solutions are fit with `psych::principal()` for 1 through `r max_components` components (unrotated for 1 component; varimax rotation for 2 or more). Loadings smaller than `r loading_cutoff` in absolute value are shown as `.` to keep patterns readable.
+
+## Pooled Elementary (K to 3)
+
+```{r sr_dim_pca_pooled, echo=FALSE}
+pooled_pca <- list()
+for (set_key in names(item_sets)) {
+  pooled_pca[[set_key]] <- list()
+  for (method_key in c("tetrachoric", "pearson")) {
+    cor_res <- pooled_cor[[set_key]][[method_key]]
+    pca_res <- run_pca_sequence(cor_res, max_comp = max_components, min_n = min_n_factor)
+    pooled_pca[[set_key]][[method_key]] <- pca_res
+
+    cat("\n", strrep("=", 75), "\n",
+        item_sets[[set_key]]$label, " | ", cor_res$method_label,
+        " (N_obs = ", pca_res$n_obs,
+        ", smoothed = ", cor_res$was_smoothed, ")\n",
+        strrep("=", 75), "\n", sep = "")
+
+    if (!isTRUE(pca_res$ok)) {
+      cat("Skipped (sample or matrix requirements not met).\n")
+      next
+    }
+
+    for (comp_key in names(pca_res$fits)) {
+      pca_fit <- pca_res$fits[[comp_key]]
+      rot_label <- if (comp_key == "1") "none" else "varimax"
+      cat("\n--- ", comp_key, " component(s), rotation: ", rot_label, " ---\n", sep = "")
+      if (is.null(pca_fit)) {
+        cat("Fit failed.\n")
+        next
+      }
+      print_variance_table(pca_fit$Vaccounted)
+      cat("\n")
+      print_loadings_table(
+        pca_fit$loadings,
+        pca_fit$communality,
+        pca_fit$uniquenesses,
+        item_type_map,
+        cutoff = loading_cutoff
+      )
+    }
+  }
+}
+```
+
+# Preliminary factor analysis (EFA)
+
+Exploratory factor models are fit with `psych::fa()` using minimum residual extraction (`fm = "minres"`), which handles tetrachoric correlation matrices without assuming multivariate normality. Solutions span 1 through `r max_factors` factors, with oblimin rotation for multi-factor models so dimensions are allowed to correlate.
+
+## Pooled Elementary (K to 3)
+
+### Fit summary across sets and methods
+
+```{r sr_dim_efa_pooled_fit, echo=FALSE}
+pooled_efa <- list()
+efa_fit_rows <- list()
+
+for (set_key in names(item_sets)) {
+  pooled_efa[[set_key]] <- list()
+  for (method_key in c("tetrachoric", "pearson")) {
+    cor_res <- pooled_cor[[set_key]][[method_key]]
+    efa_res <- run_efa_sequence(
+      cor_res,
+      max_fac = max_factors,
+      min_n = min_n_factor,
+      fm_method = "minres"
+    )
+    pooled_efa[[set_key]][[method_key]] <- efa_res
+
+    if (isTRUE(efa_res$ok)) {
+      for (fac_key in names(efa_res$fits)) {
+        efa_fit_rows[[length(efa_fit_rows) + 1L]] <- make_efa_fit_row(
+          efa_res$fits[[fac_key]],
+          n_fac = as.integer(fac_key),
+          set_label = item_sets[[set_key]]$short_label,
+          method_label = cor_res$method_label,
+          n_obs = efa_res$n_obs,
+          was_smoothed = cor_res$was_smoothed
+        )
+      }
+    }
+  }
+}
+
+if (length(efa_fit_rows) > 0) {
+  print(do.call(rbind, efa_fit_rows), row.names = FALSE)
+} else {
+  cat("No pooled EFA models met the minimum N (", min_n_factor, ").\n", sep = "")
+}
+```
+
+### Loadings and factor correlations
+
+```{r sr_dim_efa_pooled_loadings, echo=FALSE}
+for (set_key in names(item_sets)) {
+  for (method_key in c("tetrachoric", "pearson")) {
+    cor_res <- pooled_cor[[set_key]][[method_key]]
+    efa_res <- pooled_efa[[set_key]][[method_key]]
+
+    cat("\n", strrep("=", 75), "\n",
+        item_sets[[set_key]]$label, " | ", cor_res$method_label,
+        " (fm = ", efa_res$fm_method, ", N_obs = ", efa_res$n_obs,
+        ", smoothed = ", cor_res$was_smoothed, ")\n",
+        strrep("=", 75), "\n", sep = "")
+
+    if (!isTRUE(efa_res$ok)) {
+      cat("Skipped (sample or matrix requirements not met).\n")
+      next
+    }
+
+    for (fac_key in names(efa_res$fits)) {
+      fa_fit <- efa_res$fits[[fac_key]]
+      rot_label <- if (fac_key == "1") "none" else "oblimin"
+      cat("\n--- ", fac_key, " factor(s), rotation: ", rot_label, " ---\n", sep = "")
+      if (is.null(fa_fit)) {
+        cat("Fit failed.\n")
+        next
+      }
+      print_variance_table(fa_fit$Vaccounted)
+      cat("\n")
+      print_loadings_table(
+        fa_fit$loadings,
+        fa_fit$communality,
+        fa_fit$uniquenesses,
+        item_type_map,
+        cutoff = loading_cutoff
+      )
+      if (!is.null(fa_fit$Phi) && as.integer(fac_key) >= 2L) {
+        cat("\nFactor correlations (Phi):\n")
+        print(round(fa_fit$Phi, 3))
+      }
+    }
+  }
+}
+```
+
+## By-grade EFA fit summary
+
+To keep the report compact during this first pass, by-grade EFA reports fit indices (1 through `r max_factors` factors) for each grade with at least `r min_n_factor` scored sessions. Full loadings for a specific grade can be printed once we see which grades have stable solutions.
+
+```{r sr_dim_efa_grade_fit, echo=FALSE}
+grade_efa_rows <- list()
+
+for (grade_code in report_grades) {
+  for (set_key in names(item_sets)) {
+    for (method_key in c("tetrachoric", "pearson")) {
+      cor_res <- grade_cor[[grade_code]][[set_key]][[method_key]]
+      efa_res <- run_efa_sequence(
+        cor_res,
+        max_fac = max_factors,
+        min_n = min_n_factor,
+        fm_method = "minres"
+      )
+      if (isTRUE(efa_res$ok)) {
+        for (fac_key in names(efa_res$fits)) {
+          grade_efa_rows[[length(grade_efa_rows) + 1L]] <- make_efa_fit_row(
+            efa_res$fits[[fac_key]],
+            n_fac = as.integer(fac_key),
+            set_label = paste0(unname(grade_display[grade_code]), " - ",
+                               item_sets[[set_key]]$short_label),
+            method_label = cor_res$method_label,
+            n_obs = efa_res$n_obs,
+            was_smoothed = cor_res$was_smoothed
+          )
+        }
+      }
+    }
+  }
+}
+
+if (length(grade_efa_rows) > 0) {
+  print(do.call(rbind, grade_efa_rows), row.names = FALSE)
+} else {
+  cat("No individual grade met the minimum N (", min_n_factor,
+      ") for by-grade EFA.\n", sep = "")
+}
+```
+
+# Review notes and next steps
+
+- **Select-all items (`B1-Q2`, `B1-Q3`, `B1-Q4`)**: Check whether these three items cluster together, lower KMO/MSA, or shift the first-to-second eigenvalue ratio when included.
+- **Matrix smoothing and empty cells**: Note any subset where tetrachoric smoothing was triggered and compare its loadings against the unsmoothed Pearson (phi) solution.
+- **Candidate extraction choices**: Decide whether to keep `minres` or compare against `wls` / `uls` and whether to add `B6-Q6-1` back for a brief sensitivity check.
+- **Follow-up models**: Once dimensionality looks clearer, consider ordinal CFA in `lavaan` (WLSMV) or 1PL/2PL/multidimensional IRT models, and replicate on Pre-K and Spring 2026 samples.
