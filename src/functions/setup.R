@@ -11,14 +11,9 @@
 # Keep rows whose formatted id is in keep_id.
 # one_table can be a data frame or a list of tables.
 # keep_id is the vector of roster IDs that should remain.
-# A table with no id column is returned as it is.
 subset_KeepID <- function(one_table, keep_id) {  
   # Filter a data frame by id
-  if(is.data.frame(one_table)){
-    # Leave a table with no id column unchanged
-    if(!("id" %in% names(one_table))){
-      return(one_table)
-    }
+  if(is.data.frame(one_table)){    
     # Format each id so it can be matched to keep_id
     row_id <- format_id(one_table[, "id"])
     # Keep only rows whose formatted id is in keep_id
@@ -34,20 +29,15 @@ subset_KeepID <- function(one_table, keep_id) {
     return(one_table)
   }
   # Return any other object unchanged
-  one_table
+  return(one_table)
 }
 
 # Drop rows whose id and sr_date key is in drop_key.
 # one_table can be a data frame or a list of tables.
 # drop_key is the vector of session keys that should be removed.
-# A table without both id and sr_date is returned as it is.
 subset_DropSession <- function(one_table, drop_key) {  
   # Filter a data frame by session key
-  if(is.data.frame(one_table)){
-    # Leave a table unchanged when the session key cannot be built
-    if(!("id" %in% names(one_table)) || !("sr_date" %in% names(one_table))){
-      return(one_table)
-    }
+  if(is.data.frame(one_table)){    
     # Build one key from the formatted id and the session date
     row_key <- paste(format_id(one_table[, "id"]), as.character(one_table[, "sr_date"]))
     # Drop rows whose session key is in drop_key
@@ -63,9 +53,8 @@ subset_DropSession <- function(one_table, drop_key) {
     return(one_table)
   }
   # Return any other object unchanged
-  one_table
+  return(one_table)
 }
-
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Print console summaries
