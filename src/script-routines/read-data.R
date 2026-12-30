@@ -1,14 +1,14 @@
 ##########################################################
-# Load Garden task data for Fall 2026 and Spring 2026
+# Script loaded from src/script-routines/read-data.R
 #
-# Fall 2026 (elementary and Head Start) is the main sample.
-# Spring 2026 is the appendix.
-#
-# Item design properties are provided by Thea and are not
-# stored in Processed Data. EMT and CP are left out.
+# Loads the Fall 2026 and Spring 2026 Garden task files
+# from Processed Data. Fall 2026 is the main sample.
 ##########################################################
 
-# This script uses the directories from set-pckgs-dirs.R
+########################
+# Defensive coding
+########################
+# In case this script is run directly, print an error message.
 if(!exists(".dir") || is.null(.dir[["processed"]])){
   stop("Source src/script-routines/set-pckgs-dirs.R before this script.")
 }
