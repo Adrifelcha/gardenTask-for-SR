@@ -10,7 +10,7 @@
 ########################
 # In case this script is run directly, print an error message.
 if(!exists("report_grades") || !exists("id_list") || !exists("sr_comp") || !exists("sr_trial")){
-  cat("This R script is meant to be run from a parent script loading report_grades, id_list, sr_comp, and sr_trial.")
+  stop("This R script is meant to be run from a parent script loading report_grades, id_list, sr_comp, and sr_trial.")
   }
 
 ########################

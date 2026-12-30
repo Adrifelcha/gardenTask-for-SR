@@ -10,7 +10,7 @@
 ########################
 # In case this script is run directly, print an error message.
 if(!exists("omega_mat") || !exists("grade_label") || !exists("observed_grades")){
-   cat("This R script is meant to be run from a parent script loading omega_mat, grade_label, and observed_grades.")
+   stop("This R script is meant to be run from a parent script loading omega_mat, grade_label, and observed_grades.")
   }
 
 ########################

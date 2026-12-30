@@ -10,7 +10,7 @@
 ########################
 # In case this script is run directly, print an error message.
 if(!exists("task_version") || !(task_version %in% c("elementary", "head_start")) || !exists("sr_comp") || !exists("sr_trial")){
-  cat("This R script is meant to be run from a parent script loading sr_comp, sr_trial, and task_version.")
+  stop("This R script is meant to be run from a parent script loading sr_comp, sr_trial, and task_version.")
   }
 
 ########################
