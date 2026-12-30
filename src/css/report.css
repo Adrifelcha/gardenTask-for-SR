@@ -33,7 +33,7 @@
   /* Highlight that fills a link on hover. */
   --sr-link-mark: #d64a70;
   /* Sidebar width and the offset of the text column. */
-  --sr-sidebar-width: 300px;
+  --sr-sidebar-width: 220px;
   /* Cap on the text column. none lets it follow the screen width. */
   --sr-content-max: none;
   /* Font for body text, the author line, and the date. */
@@ -112,7 +112,7 @@ body div.main-container > .row > div:first-child::before {
   display: block;
   flex: 0 0 auto;
   margin: 0;
-  padding: 0.8em 1em;
+  padding: 0.7em 0.7em;
   background: var(--sr-burgundy);
   color: var(--sr-paper);
   font-family: var(--sr-font-title);
@@ -166,27 +166,27 @@ body div.main-container > .row > div:first-child::before {
   border-radius: 0;
   background: transparent;
   color: var(--sr-muted);
-  font-size: 0.95rem;
+  font-size: 0.86rem;
   font-weight: 400;
   cursor: pointer;
 }
 
 /* A top-level section name. */
 #TOC .tocify-header > .tocify-item {
-  padding: 0.45em 1.4em;
+  padding: 0.4em 0.7em;
 }
 
 /* A second-level section name. */
 #TOC .tocify-subheader > .tocify-item {
-  padding: 0.35em 1.2em 0.35em 2.3em;
+  padding: 0.3em 0.6em 0.3em 1.15em;
   color: var(--sr-muted);
-  font-size: 0.88rem;
+  font-size: 0.8rem;
 }
 
 /* A third-level section name. */
 #TOC .tocify-subheader .tocify-subheader > .tocify-item {
-  padding-left: 3.2em;
-  font-size: 0.84rem;
+  padding-left: 1.6em;
+  font-size: 0.76rem;
 }
 
 /* Sidebar entry under the pointer or keyboard focus. */
@@ -509,6 +509,72 @@ body div.main-container > .row > div:first-child::before {
 /* Even table rows. */
 .main-container table > tbody > tr:nth-child(even) > td {
   background: #ffffff;
+}
+
+/* Label above a rest-score index table. */
+.main-container p.sr-index-set {
+  margin: 0 0 8px 0;
+  color: var(--sr-ink);
+  font-weight: 700;
+}
+
+/* Wrapper so a wide index table can scroll sideways. */
+.main-container .sr-index-wrap {
+  overflow-x: auto;
+  margin: 0 0 24px 0;
+}
+
+/* Index table stays as wide as its columns. */
+.main-container table.sr-index-table {
+  width: auto;
+  margin: 0;
+}
+
+/* Center a quintile table in the text column. */
+.main-container table.sr-quintile-table {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Merged index titles. */
+.main-container table.sr-index-table > thead > tr:first-child > th {
+  text-align: center;
+  background: #f7f3e6;
+  border-bottom: 1px solid var(--sr-line);
+}
+
+/* Group labels under each index title. */
+.main-container table.sr-index-table > thead > tr:nth-child(2) > th {
+  text-align: center;
+  background: #f7f3e6;
+}
+
+/* Item and type labels. */
+.main-container table.sr-index-table td.sr-item-name,
+.main-container table.sr-index-table td.sr-item-type {
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* Item names in the same face as the printed tables. */
+.main-container table.sr-index-table td.sr-item-name {
+  font-family: var(--sr-font-code);
+  font-size: 85%;
+}
+
+/* Index values. */
+.main-container table.sr-index-table td.sr-index-num {
+  text-align: right;
+  font-family: var(--sr-font-code);
+  font-size: 85%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Line between difficulty and discriminability. */
+.main-container table.sr-index-table th.sr-index-split,
+.main-container table.sr-index-table td.sr-index-split {
+  border-left: 2px solid #c8ccce;
 }
 
 /* Figures, scaled to the text column. */
