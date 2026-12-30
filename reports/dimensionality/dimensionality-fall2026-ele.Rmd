@@ -2,7 +2,7 @@
 title: |
     | Garden Task for Scientific Reasoning
     | Dimensionality Checks (Fall 2026)
-subtitle: Elementary (K to 3)
+subtitle: Elementary (K to 2)
 author: "Adriana F. Chávez De la Peña"
 date: "`r format(Sys.time(), '%Y-%m-%d')`"
 output:
@@ -17,39 +17,33 @@ output:
 fontsize: 11pt
 ---
 
-# Overview
-
-This report outlines initial dimensionality checks for the Fall 2026 Elementary sample (kindergarten through grade 3) on the Garden task. It compares two scored item sets:
-
-- **All items**: every item in `sr_item_order` except `B6-Q6-1`.
-- **Without select-all**: the same set after removing the three select-all items (`B1-Q2`, `B1-Q3`, and `B1-Q4`).
-
-Item `B6-Q6-1` is excluded from both sets right away because many children appear to reach the keyed answer through an unintended strategy that fails on `B6-Q6-2` (as documented in `reports/data-exploration/sr-fall2026-elementary.Rmd`). Because `trajectory` stores binary 0/1 scores, each section presents tetrachoric and Pearson (phi) correlation analyses side by side. Pooled analyses come first, followed by grade-level breakdowns whenever the available sample meets the minimum threshold.
-
 # Setup
+
+This report presents preliminary dimensionality checks for the Garden task, using data from the Fall 2026 Elementary sample (K to 2).
 
 ```{r sr_dim_setup, echo=FALSE}
 # Fall 2026 Elementary dimensionality report sketch.
-# Figures are saved to output/figures with prefix f26_E_dim_.
 
 # Load the here package if not already installed.
 if (!requireNamespace("here", quietly = TRUE)) {
   install.packages("here", repos = "https://cloud.r-project.org")
 }
 suppressPackageStartupMessages(library(here, quietly = TRUE))
-suppressMessages(here::i_am("reports/dimensionality/sr-fall2026-elementary.Rmd"))
+suppressMessages(here::i_am("reports/dimensionality/dimensionality-fall2026-ele.Rmd"))
 
-# Load shared packages, directories, and custom project helpers.
-# GPArotation supports oblimin rotation in psych::fa().
+# Specify packages specifically needed for this report.
 package_list <- c("corrplot", "psych", "GPArotation")
+# Load shared packages, directories, and custom project helpers.
 source(here::here("src", "script-routines", "set-pckgs-dirs.R"))
 
-# Grade band and analysis thresholds (adjust here if needed).
-report_grades <- c("K", "1", "2", "3")
-report_grade_label <- "kindergarten, grade 1, grade 2, and grade 3"
-grade_display <- c("K" = "K", "1" = "Grade 1", "2" = "Grade 2", "3" = "Grade 3")
+# Set report parameters.
+report_grades <- c("K", "1", "2")
+report_grade_label <- "K to 2"
+grade_display <- c("K" = "K", "1" = "Grade 1", "2" = "Grade 2")
+task_version <- "elementary"
+excluded_items <- c("B6-Q6-1", "B6-Q6-2")
 
-excluded_items <- c("B6-Q6-1")
+# Set analysis thresholds.
 min_n_cor <- 10
 min_n_factor <- 30
 max_components <- 3
@@ -71,13 +65,8 @@ source(file.path(.dir[["processing"]], "src", "scientific_reasoning.R"))
 
 # Configure figure output inside output/figures via .dir[["figures"]].
 fig_prefix <- "f26_E_dim_"
-knitr::opts_chunk$set(
-  fig.path = file.path(.dir[["figures"]], fig_prefix),
-  dev = "png",
-  dpi = 300,
-  warning = FALSE,
-  message = FALSE
-)
+knitr::opts_chunk$set(fig.path = file.path(.dir[["figures"]], fig_prefix),
+                      dev = "png", dpi = 300, warning = FALSE, message = FALSE)
 options(width = 120)
 
 cat(strrep("-", 65), "\n",
@@ -88,10 +77,6 @@ cat(strrep("-", 65), "\n",
     " | for PCA/EFA: ", min_n_factor, ".\n",
     strrep("-", 65), "\n", sep = "")
 ```
-
-## Helper, auxiliary, and main functions
-
-All functions below use base R along with `psych` and `corrplot`. They are grouped into short helpers (single-step tasks), auxiliary routines (console formatting and base R graphics), and main routines (end-to-end checks for one item set).
 
 ```{r sr_dim_functions, echo=FALSE}
 ###########################################################################
@@ -272,18 +257,6 @@ get_cluster_order <- function(cor_mat) {
   corrplot::corrMatOrder(cor_mat, order = "hclust", hclust.method = "average")
 }
 
-# Count clusters cut at distance 0.6 (matching the exploration report).
-count_cor_clusters <- function(cor_mat, height_cut = 0.6) {
-  if (is.null(cor_mat) || ncol(cor_mat) < 3 || !all(is.finite(cor_mat))) {
-    return(NULL)
-  }
-  dist_vals <- 1 - cor_mat
-  dist_vals[!is.finite(dist_vals)] <- 1
-  diag(dist_vals) <- 0
-  clust_obj <- stats::hclust(stats::as.dist(dist_vals), method = "average")
-  length(unique(stats::cutree(clust_obj, h = height_cut)))
-}
-
 # Build one summary row for the off-diagonal entries of a correlation matrix.
 summarize_off_diag <- function(cor_res) {
   cor_mat <- cor_res$cor_raw
@@ -369,23 +342,14 @@ plot_cor_pair <- function(tet_res, pear_res, panel_prefix, label_cex = 0.72) {
 
   shared_order <- NULL
   if (tet_ok) {
-    n_rect <- count_cor_clusters(tet_res$cor_raw, height_cut = 0.6)
-    corrplot::corrplot(
-      tet_res$cor_raw,
-      method = "color",
-      order = "hclust",
-      hclust.method = "average",
-      addrect = n_rect,
-      tl.col = "black",
-      tl.srt = 90,
-      tl.cex = label_cex,
-      cl.cex = 0.7,
-      mar = c(0, 0, 2.5, 0),
-      title = ""
-    )
-    tet_title <- paste0("Tetrachoric (N = ", tet_res$n_scored,
+    tet_title <- paste0("Tetrachoric (pairwise N = ", tet_res$n_scored,
+                        ", total completion = ", tet_res$n_complete,
                         ", items = ", tet_res$n_items_kept, ")")
-    graphics::mtext(tet_title, side = 3, line = 2.8, cex = 0.9)
+    sr_corrplot(
+      list(cor = tet_res$cor_raw, n_rect = tet_res$n_rect),
+      label_cex = label_cex,
+      panel_title = tet_title
+    )
     shared_order <- colnames(tet_res$cor_raw)[get_cluster_order(tet_res$cor_raw)]
   } else {
     plot_empty_panel("Tetrachoric matrix unavailable", "Tetrachoric")
@@ -609,13 +573,15 @@ print_variance_table <- function(vaccounted_mat, digits = 3) {
 }
 
 # Extract one compact fit-summary row for an EFA solution.
-make_efa_fit_row <- function(fa_fit, n_fac, set_label, method_label, n_obs, was_smoothed) {
+make_efa_fit_row <- function(fa_fit, n_fac, set_label, method_label, n_obs,
+                            n_complete, was_smoothed) {
   if (is.null(fa_fit)) {
     return(data.frame(
       Set = set_label,
       Method = method_label,
       Factors = n_fac,
       N_obs = n_obs,
+      N_complete = n_complete,
       Smoothed = was_smoothed,
       Cum_Var = NA_real_,
       RMSR = NA_real_,
@@ -639,6 +605,7 @@ make_efa_fit_row <- function(fa_fit, n_fac, set_label, method_label, n_obs, was_
     Method = method_label,
     Factors = n_fac,
     N_obs = n_obs,
+    N_complete = n_complete,
     Smoothed = was_smoothed,
     Cum_Var = round(extract_scalar(cum_var), 3),
     RMSR = round(extract_scalar(fa_fit$rms), 3),
@@ -654,7 +621,7 @@ make_efa_fit_row <- function(fa_fit, n_fac, set_label, method_label, n_obs, was_
 # Main functions (full analysis routines)
 ###########################################################################
 
-# Summarize item-level missingness and accuracy for one item set.
+# Summarize item-level missingness and accuracy for the scored items.
 summarize_item_set <- function(raw_df, item_names, item_type_map) {
   # Build the numeric score matrix and inspect coverage.
   prep <- prepare_score_matrix(raw_df, item_names)
@@ -695,7 +662,7 @@ summarize_item_set <- function(raw_df, item_names, item_type_map) {
   list(prep = prep, item_table = item_table)
 }
 
-# Compute both tetrachoric and Pearson (phi) correlation bundles for one set.
+# Compute both tetrachoric and Pearson (phi) correlation bundles for the scored items.
 compute_cor_bundle <- function(raw_df, item_names, set_label, min_n = 10) {
   # Prepare numeric matrix and drop constant items.
   prep <- prepare_score_matrix(raw_df, item_names)
@@ -704,32 +671,17 @@ compute_cor_bundle <- function(raw_df, item_names, set_label, min_n = 10) {
   empty_pairs <- count_empty_cell_pairs(score_mat)
   can_run <- (prep$n_scored >= min_n) && (n_kept >= 2)
 
-  # Estimate pairwise tetrachoric correlations.
+  # Estimate pairwise tetrachoric correlations with the shared helper.
   tet_raw <- NULL
+  tet_n_rect <- NULL
   if (can_run) {
-    tet_fit <- tryCatch({
-      fit_obj <- NULL
-      suppressWarnings(suppressMessages(
-        utils::capture.output(utils::capture.output({
-          fit_obj <- psych::tetrachoric(
-            score_mat,
-            correct = 0.5,
-            smooth = FALSE,
-            global = FALSE,
-            na.rm = TRUE,
-            delete = FALSE
-          )
-        }, type = "message"), type = "output")
-      ))
-      fit_obj
-    }, error = function(err_obj) NULL)
-
-    if (!is.null(tet_fit) && !is.null(tet_fit[["rho"]])) {
-      tet_raw <- as.matrix(tet_fit[["rho"]])
-      colnames(tet_raw) <- prep$kept_items
-      rownames(tet_raw) <- prep$kept_items
-      tet_raw[!is.finite(tet_raw)] <- NA_real_
-      diag(tet_raw) <- 1
+    tet_fit <- tryCatch(
+      sr_tet_cor(score_mat),
+      error = function(err_obj) NULL
+    )
+    if (!is.null(tet_fit) && !is.null(tet_fit$cor)) {
+      tet_raw <- tet_fit$cor
+      tet_n_rect <- tet_fit$n_rect
     }
   }
   tet_smooth <- smooth_if_needed(tet_raw)
@@ -752,7 +704,7 @@ compute_cor_bundle <- function(raw_df, item_names, set_label, min_n = 10) {
   pear_smooth <- smooth_if_needed(pear_raw)
 
   # Package tetrachoric and Pearson results with matching fields.
-  make_entry <- function(method_label, raw_mat, smooth_info) {
+  make_entry <- function(method_label, raw_mat, smooth_info, n_rect = NULL) {
     list(
       ok = can_run && !is.null(raw_mat),
       set_label = set_label,
@@ -766,6 +718,7 @@ compute_cor_bundle <- function(raw_df, item_names, set_label, min_n = 10) {
       n_pair_min = prep$n_pair_min,
       n_pair_median = prep$n_pair_median,
       empty_pairs = empty_pairs,
+      n_rect = n_rect,
       cor_raw = raw_mat,
       cor_analysis = smooth_info$cor_analysis,
       is_finite = smooth_info$is_finite,
@@ -778,7 +731,7 @@ compute_cor_bundle <- function(raw_df, item_names, set_label, min_n = 10) {
 
   list(
     prep = prep,
-    tetrachoric = make_entry("Tetrachoric", tet_raw, tet_smooth),
+    tetrachoric = make_entry("Tetrachoric", tet_raw, tet_smooth, n_rect = tet_n_rect),
     pearson = make_entry("Pearson (phi)", pear_raw, pear_smooth)
   )
 }
@@ -863,6 +816,7 @@ run_factorability_checks <- function(cor_res, min_n = 30, n_iter_pa = 100,
     Set = cor_res$set_label,
     Method = cor_res$method_label,
     N_obs = n_obs,
+    N_complete = cor_res$n_complete,
     KMO = round(extract_scalar(kmo_fit$MSA), 3),
     Bart_chi2 = round(extract_scalar(bart_fit$chisq), 1),
     Bart_df = round(extract_scalar(bart_fit$df), 0),
@@ -950,53 +904,34 @@ run_efa_sequence <- function(cor_res, max_fac = 3, min_n = 30, fm_method = "minr
 
 # Data and sample
 
-We apply the Fall 2026 Elementary filtering used in `sr-fall2026-elementary.Rmd`: blank roster grades at Kai Ming and Wu Yee are labeled `Pre-K` and excluded, only grades `K`, `1`, `2`, and `3` are kept, and 17-item HeadStart1 sessions are dropped as invalid for elementary students.
+We apply the Fall 2026 Elementary filtering used in `sr-fall2026-elementary.Rmd`, through `select-grades.R` and `clean-data.R` in `src/script-routines`: only grades `K`, `1`, and `2` are kept. Elementary children should take the 22-item task. An elementary child with a 16-item Head Start session is treated as invalid, and that session is dropped.
 
 ```{r sr_dim_load_data, echo=FALSE}
+sr_trial_file <- file.path(.dir[["processed"]], "sr_trial_26f.rds")
 sr_comp_file <- file.path(.dir[["processed"]], "sr_comp_26f_adri-lists.rds")
 id_list_file <- file.path(.dir[["processed"]], "idlist_26f.rds")
 
+sr_trial <- readRDS(sr_trial_file)
 sr_comp <- readRDS(sr_comp_file)
 id_list <- readRDS(id_list_file)
+```
 
+```{r sr_dim_select_grades, code=readLines(here::here("src", "script-routines", "select-grades.R"))}
+```
+
+```{r sr_dim_clean_data, code=readLines(here::here("src", "script-routines", "clean-data.R"))}
+```
+
+```{r sr_dim_sample_summary, echo=FALSE}
 sr_quit <- sr_comp[["sr_quit"]]
 trajectory <- sr_comp[["trajectory"]]
-trajectory_hs <- sr_comp[["trajectory_hs"]]
-if (is.null(trajectory_hs)) {
-  trajectory_hs <- data.frame(id = character(0), sr_date = character(0),
-                              stringsAsFactors = FALSE)
-}
-
-# Format roster IDs and tag blank grades at Head Start sites as Pre-K.
-id_list[, "id"] <- format_id(id_list[, "id"])
-head_start_sites <- c("Kai Ming", "Wu Yee")
-roster_school <- as.character(id_list[, "school_name"])
-roster_grade <- as.character(id_list[, "grade"])
-grade_blank <- is.na(roster_grade) | trimws(roster_grade) %in% ""
-id_list[grade_blank & (roster_school %in% head_start_sites), "grade"] <- "Pre-K"
-
-# Filter roster and sessions to grades K through 3.
-n_roster_all <- nrow(id_list)
-n_sessions_all <- nrow(trajectory)
-id_list <- id_list[as.character(id_list[, "grade"]) %in% report_grades, , drop = FALSE]
-rownames(id_list) <- NULL
-keep_id <- id_list[, "id"]
-
-sr_quit <- subset_KeepID(sr_quit, keep_id)
-trajectory <- subset_KeepID(trajectory, keep_id)
-trajectory_hs <- subset_KeepID(trajectory_hs, keep_id)
-
-# Drop 17-item HeadStart1 sessions for elementary children.
-n_sessions_after_grade <- nrow(trajectory)
-hs_drop_key <- paste(format_id(trajectory_hs[, "id"]),
-                     as.character(trajectory_hs[, "sr_date"]))
-n_hs_drop <- nrow(trajectory_hs)
-sr_quit <- subset_DropSession(sr_quit, hs_drop_key)
-trajectory <- subset_DropSession(trajectory, hs_drop_key)
 
 # Attach roster grade to each kept trajectory row.
 roster_match <- match(format_id(trajectory[, "id"]), id_list[, "id"])
 trajectory[, "grade"] <- as.character(id_list[roster_match, "grade"])
+
+# Mark roster rows that still have a kept Scientific Reasoning session.
+id_list[, "has_sr"] <- id_list[, "id"] %in% unique(format_id(sr_quit[, "id"]))
 
 n_unique_ids <- length(unique(format_id(trajectory[, "id"])))
 n_dup_ids <- nrow(trajectory) - n_unique_ids
@@ -1004,12 +939,19 @@ n_dup_ids <- nrow(trajectory) - n_unique_ids
 cat("Source file: sr_comp_26f_adri-lists.rds (modified ",
     format(file.mtime(sr_comp_file), "%Y-%m-%d %H:%M"), ")\n",
     "Roster rows kept: ", nrow(id_list), " of ", n_roster_all, "\n",
-    "Trajectory sessions after grade cut: ", n_sessions_after_grade,
+    "Scientific Reasoning sessions after grade cut: ", n_sessions_after_grade,
     " of ", n_sessions_all, "\n",
-    "17-item HeadStart1 sessions dropped: ", n_hs_drop, "\n",
+    "16-item Head Start sessions dropped: ", n_hs_drop, "\n",
     "Sessions kept for analysis: ", nrow(trajectory),
     " (unique IDs: ", n_unique_ids, "; repeated-ID rows: ", n_dup_ids, ")\n\n",
     sep = "")
+
+# Print children with Scientific Reasoning data by grade.
+grade_char <- as.character(id_list[, "grade"])
+grade_n <- count_sr_group(grade_char, report_grades, id_list[, "has_sr"])
+names(grade_n)[1] <- "Grade"
+cat("Children with Scientific Reasoning data by grade\n\n")
+print(grade_n, row.names = FALSE)
 
 # Print kept sessions by grade.
 grade_counts <- as.integer(table(factor(trajectory[, "grade"], levels = report_grades)))
@@ -1019,12 +961,25 @@ grade_summary <- data.frame(
   Percent = c(round(100 * grade_counts / sum(grade_counts), 1), 100.0),
   stringsAsFactors = FALSE
 )
+cat("\nKept sessions by grade\n\n")
 print(grade_summary, row.names = FALSE)
+
+# Read four-choice responses from the cleaned trial table.
+afc_long <- sr_trial[["afc_long"]]
 ```
 
-# Item sets and data checks
+## Item exclusion
+
+Items `B6-Q6-1` and `B6-Q6-2` are excluded. Many children appear to answer both screens with the same unintended strategy: they choose the cell with the most bugs. That strategy gives the keyed answer on `B6-Q6-1` and the wrong answer on `B6-Q6-2`.
+
+```{r sr_dim_item_exclusion, echo=FALSE, results="asis", fig.width=10, fig.height=5.4, out.width="70%", fig.align="center", code=readLines(here::here("src", "script-routines", "explain-b6-q6.R"))}
+```
+
+# Items and data checks
 
 The table below lists item-level missingness, proportion correct, and standard deviation across the pooled sample. Items with accuracy at or below `0.05` or at or above `0.95` are flagged as `Extreme` because sparse 2x2 cells can destabilize tetrachoric estimates. Constant items (zero variance) are dropped automatically before computing correlations and noted wherever that happens.
+
+Missing scores are handled with **pairwise complete cases**: each correlation uses the sessions that have a score on both items in that pair. **Total completion** is the count of sessions with a score on every scored item. Total-completion N is reported next to pairwise N. Later models use the pairwise matrix, and each section states that rule in bold. The tables below show the minimum and median pairwise counts next to total completion.
 
 ```{r sr_dim_item_sets, echo=FALSE}
 # Map each item in sr_item_order to its response format.
@@ -1032,51 +987,57 @@ item_type_map <- stats::setNames(rep("AFC", length(sr_item_order)), sr_item_orde
 item_type_map[sr_scene_items] <- "Scene"
 item_type_map[sr_select_items] <- "Select"
 
-# Build the two item sets after excluding B6-Q6-1.
+# Use every screen-order item except B6-Q6-1 and B6-Q6-2.
 all_items <- setdiff(sr_item_order, excluded_items)
-no_select_items <- setdiff(all_items, sr_select_items)
 
 item_sets <- list(
   all = list(
-    short_label = "All (no B6-Q6-1)",
-    label = paste0("All items (", length(all_items), " items, excl. B6-Q6-1)"),
+    short_label = "Items (excl. B6-Q6-1 and B6-Q6-2)",
+    label = paste0(length(all_items), " items, excl. B6-Q6-1 and B6-Q6-2"),
     items = all_items
-  ),
-  no_select = list(
-    short_label = "No select-all",
-    label = paste0("Without select-all (", length(no_select_items), " items, excl. B6-Q6-1)"),
-    items = no_select_items
   )
 )
 
 cat("Total items in sr_item_order: ", length(sr_item_order), "\n",
     "Excluded: ", paste(excluded_items, collapse = ", "), "\n",
-    "Set 1 - ", item_sets$all$label, "\n",
-    "Set 2 - ", item_sets$no_select$label, "\n",
-    "Select-all items removed in Set 2: ", paste(sr_select_items, collapse = ", "),
-    "\n\n", sep = "")
+    item_sets$all$label, "\n\n", sep = "")
 
-# Summarize pooled coverage and item stats for each set.
-pooled_desc <- list()
-for (set_key in names(item_sets)) {
-  set_info <- item_sets[[set_key]]
-  desc_res <- summarize_item_set(trajectory, set_info$items, item_type_map)
-  pooled_desc[[set_key]] <- desc_res
-  cat(set_info$label, " | scored rows: ", desc_res$prep$n_scored,
-      " | complete cases: ", desc_res$prep$n_complete,
-      " | pairwise N (min / median): ", desc_res$prep$n_pair_min,
-      " / ", desc_res$prep$n_pair_median, "\n", sep = "")
+# Summarize pooled coverage and item stats.
+pooled_desc <- summarize_item_set(trajectory, item_sets$all$items, item_type_map)
+cat(item_sets$all$label, " | scored rows: ", pooled_desc$prep$n_scored,
+    " | total completion: ", pooled_desc$prep$n_complete,
+    " | pairwise N (min / median): ", pooled_desc$prep$n_pair_min,
+    " / ", pooled_desc$prep$n_pair_median, "\n", sep = "")
+
+cat("\nPooled item descriptives (screen order, excl. B6-Q6-1 and B6-Q6-2)\n\n")
+print(pooled_desc$item_table, row.names = FALSE)
+
+# Print pairwise and total-completion coverage within each grade.
+grade_cover_rows <- list()
+for(grade_code in report_grades){
+  grade_df <- trajectory[trajectory[, "grade"] %in% grade_code, , drop = FALSE]
+  grade_prep <- prepare_score_matrix(grade_df, item_sets$all$items)
+  grade_cover_rows[[length(grade_cover_rows) + 1L]] <- data.frame(
+    Grade = unname(grade_display[grade_code]),
+    N_scored = grade_prep$n_scored,
+    Pair_min = grade_prep$n_pair_min,
+    Pair_med = grade_prep$n_pair_median,
+    N_complete = grade_prep$n_complete,
+    stringsAsFactors = FALSE
+  )
 }
 
-cat("\nPooled item descriptives (screen order, excl. B6-Q6-1)\n\n")
-print(pooled_desc$all$item_table, row.names = FALSE)
+cat("\nCoverage by grade (pairwise complete cases and total completion)\n\n")
+print(do.call(rbind, grade_cover_rows), row.names = FALSE)
 ```
 
 # Correlations
 
-## Pooled Elementary (K to 3)
+Because `trajectory` stores binary 0/1 scores, each section presents tetrachoric and Pearson (phi) correlation analyses side by side. Pooled analyses come first, followed by grade-level breakdowns whenever the available sample meets the minimum threshold.
 
-Pairwise tetrachoric correlations apply a `0.5` continuity correction whenever a 2x2 table contains an empty cell (`correct = 0.5, global = FALSE`). Pairwise Pearson correlations match the phi coefficient for 0/1 scores. For PCA and EFA, any matrix whose smallest eigenvalue falls at or below `1e-6` is smoothed with `psych::cor.smooth()` while keeping the raw matrix in the heatmaps and summary table below.
+## Pooled Elementary (K to 2)
+
+These pooled correlations use **pairwise complete cases**. Tetrachoric correlations apply a `0.5` continuity correction whenever a 2x2 table contains an empty cell (`correct = 0.5, global = FALSE`). Pearson correlations match the phi coefficient for 0/1 scores. The summary table reports pairwise N (`Pair_min`, `Pair_med`) next to **total completion** (`N_complete`). For PCA and EFA, any matrix whose smallest eigenvalue falls at or below `1e-6` is smoothed with `psych::cor.smooth()` while keeping the raw pairwise matrix in the heatmaps and summary table below.
 
 ```{r sr_dim_cor_pooled_compute, echo=FALSE}
 pooled_cor <- list()
@@ -1104,51 +1065,37 @@ pooled_cor_summary <- do.call(rbind, cor_summary_rows)
 print(pooled_cor_summary, row.names = FALSE)
 ```
 
-### Heatmaps (All items, excl. B6-Q6-1)
+### Heatmaps (excl. B6-Q6-1 and B6-Q6-2)
+
+These heatmaps use the **pairwise complete cases** matrix. Panel titles also print **total completion** N.
 
 ```{r sr_dim_cor_heatmap_all, echo=FALSE, fig.width=14, fig.height=7}
 plot_cor_pair(
   pooled_cor$all$tetrachoric,
   pooled_cor$all$pearson,
-  panel_prefix = paste0("Pooled K to 3: ", item_sets$all$label),
+  panel_prefix = paste0("Pooled K to 2: ", item_sets$all$label),
   label_cex = 0.72
-)
-```
-
-### Heatmaps (Without select-all, excl. B6-Q6-1)
-
-```{r sr_dim_cor_heatmap_noselect, echo=FALSE, fig.width=14, fig.height=7}
-plot_cor_pair(
-  pooled_cor$no_select$tetrachoric,
-  pooled_cor$no_select$pearson,
-  panel_prefix = paste0("Pooled K to 3: ", item_sets$no_select$label),
-  label_cex = 0.76
 )
 ```
 
 ### Tetrachoric vs Pearson comparison
 
-Because Pearson (phi) correlations are bounded by differences in item difficulty (proportion correct), plotting off-diagonal pairs shows how strongly tetrachoric correlations expand relative to phi.
+This comparison uses the same **pairwise complete cases** matrices. Because Pearson (phi) correlations are bounded by differences in item difficulty (proportion correct), plotting off-diagonal pairs shows how strongly tetrachoric correlations expand relative to phi.
 
-```{r sr_dim_cor_scatter_pooled, echo=FALSE, fig.width=11, fig.height=5}
+```{r sr_dim_cor_scatter_pooled, echo=FALSE, fig.width=6.5, fig.height=5}
 old_par <- par(no.readonly = TRUE)
-par(mfrow = c(1, 2), mar = c(4.0, 4.2, 2.5, 1.2))
+par(mar = c(4.0, 4.2, 2.5, 1.2))
 plot_cor_scatter(
   pooled_cor$all$tetrachoric,
   pooled_cor$all$pearson,
   panel_title = item_sets$all$short_label
-)
-plot_cor_scatter(
-  pooled_cor$no_select$tetrachoric,
-  pooled_cor$no_select$pearson,
-  panel_title = item_sets$no_select$short_label
 )
 par(old_par)
 ```
 
 ## By-grade correlations
 
-Grades with at least `r min_n_cor` scored sessions are summarized below. Any constant item within a single grade is dropped from that grade's matrix and listed in the table.
+Grades with at least `r min_n_cor` scored sessions are summarized below. These matrices also use **pairwise complete cases**. **Total completion** is printed as `N_complete`. Any constant item within a single grade is dropped from that grade's matrix and listed in the table.
 
 ```{r sr_dim_cor_grade_compute, echo=FALSE}
 grade_cor <- list()
@@ -1186,7 +1133,9 @@ if (length(dropped_notes) > 0) {
 }
 ```
 
-### By-grade heatmaps (All items, excl. B6-Q6-1)
+### By-grade heatmaps (excl. B6-Q6-1 and B6-Q6-2)
+
+These grade heatmaps use **pairwise complete cases**. Panel titles also print **total completion** N.
 
 ```{r sr_dim_cor_grade_all, echo=FALSE, fig.width=14, fig.height=6.5}
 for (grade_code in report_grades) {
@@ -1205,27 +1154,13 @@ for (grade_code in report_grades) {
 }
 ```
 
-### By-grade heatmaps (Without select-all, excl. B6-Q6-1)
-
-```{r sr_dim_cor_grade_noselect, echo=FALSE, fig.width=14, fig.height=6.5}
-for (grade_code in report_grades) {
-  bundle <- grade_cor[[grade_code]]$no_select
-  if (isTRUE(bundle$tetrachoric$ok)) {
-    plot_cor_pair(
-      bundle$tetrachoric,
-      bundle$pearson,
-      panel_prefix = paste0(unname(grade_display[grade_code]), ": ", item_sets$no_select$label),
-      label_cex = 0.72
-    )
-  }
-}
-```
-
 # Factorability and dimensionality checks
 
-For each correlation matrix, we compute Kaiser-Meyer-Olkin (KMO) sampling adequacy, Bartlett's test of sphericity, eigenvalues (Kaiser criterion `> 1` and ratio of first to second eigenvalue), parallel analysis (`psych::fa.parallel()`, `r pa_iterations` iterations, seed `r random_seed`), and Velicer's MAP (`psych::vss()`). The median pairwise sample size is passed as `n.obs`.
+For each correlation matrix, we compute Kaiser-Meyer-Olkin (KMO) sampling adequacy, Bartlett's test of sphericity, eigenvalues (Kaiser criterion `> 1` and ratio of first to second eigenvalue), parallel analysis (`psych::fa.parallel()`, `r pa_iterations` iterations, seed `r random_seed`), and Velicer's MAP (`psych::vss()`). These checks use the **pairwise complete cases** matrix. The median pairwise sample size is passed as `n.obs`. **Total completion** is printed as `N_complete`.
 
-## Pooled Elementary (K to 3)
+## Pooled Elementary (K to 2)
+
+Pooled factorability checks use the **pairwise complete cases** matrix.
 
 ```{r sr_dim_factorability_pooled, echo=FALSE}
 pooled_fact <- list()
@@ -1251,13 +1186,13 @@ for (set_key in names(item_sets)) {
 if (length(fact_rows) > 0) {
   print(do.call(rbind, fact_rows), row.names = FALSE)
 } else {
-  cat("No pooled set met the minimum N for factorability checks.\n")
+  cat("The pooled sample did not meet the minimum N for factorability checks.\n")
 }
 ```
 
 ### Per-item KMO (MSA)
 
-Items with MSA below `0.50` or `0.60` often share little common variance with the rest of the set.
+These MSA values come from the **pairwise complete cases** matrix. Items with MSA below `0.50` or `0.60` often share little common variance with the other items.
 
 ```{r sr_dim_kmo_items_pooled, echo=FALSE}
 for (set_key in names(item_sets)) {
@@ -1291,9 +1226,11 @@ for (set_key in names(item_sets)) {
 
 ### Eigenvalues and parallel analysis scree plots
 
-```{r sr_dim_scree_pooled, echo=FALSE, fig.width=12, fig.height=9}
+These scree plots use the **pairwise complete cases** matrix.
+
+```{r sr_dim_scree_pooled, echo=FALSE, fig.width=12, fig.height=5}
 old_par <- par(no.readonly = TRUE)
-par(mfrow = c(2, 2), mar = c(4.0, 4.0, 2.5, 1.2))
+par(mfrow = c(1, 2), mar = c(4.0, 4.0, 2.5, 1.2))
 plot_scree_parallel(
   pooled_fact$all$tetrachoric,
   paste0(item_sets$all$short_label, " | Tetrachoric")
@@ -1302,18 +1239,12 @@ plot_scree_parallel(
   pooled_fact$all$pearson,
   paste0(item_sets$all$short_label, " | Pearson (phi)")
 )
-plot_scree_parallel(
-  pooled_fact$no_select$tetrachoric,
-  paste0(item_sets$no_select$short_label, " | Tetrachoric")
-)
-plot_scree_parallel(
-  pooled_fact$no_select$pearson,
-  paste0(item_sets$no_select$short_label, " | Pearson (phi)")
-)
 par(old_par)
 ```
 
 ## By-grade factorability and dimensionality
+
+By-grade factorability checks, including the scree plots below, use the **pairwise complete cases** matrix. **Total completion** is printed as `N_complete`.
 
 ```{r sr_dim_factorability_grade, echo=FALSE}
 grade_fact <- list()
@@ -1347,17 +1278,15 @@ if (length(grade_fact_rows) > 0) {
 }
 ```
 
-```{r sr_dim_scree_grade, echo=FALSE, fig.width=12, fig.height=8}
+```{r sr_dim_scree_grade, echo=FALSE, fig.width=12, fig.height=5}
 for (grade_code in report_grades) {
   any_grade_ok <- isTRUE(grade_fact[[grade_code]]$all$tetrachoric$ok) ||
-    isTRUE(grade_fact[[grade_code]]$all$pearson$ok) ||
-    isTRUE(grade_fact[[grade_code]]$no_select$tetrachoric$ok) ||
-    isTRUE(grade_fact[[grade_code]]$no_select$pearson$ok)
+    isTRUE(grade_fact[[grade_code]]$all$pearson$ok)
   if (!any_grade_ok) {
     next
   }
   old_par <- par(no.readonly = TRUE)
-  par(mfrow = c(2, 2), mar = c(4.0, 4.0, 2.5, 1.2), oma = c(0, 0, 1.6, 0))
+  par(mfrow = c(1, 2), mar = c(4.0, 4.0, 2.5, 1.2), oma = c(0, 0, 1.6, 0))
   plot_scree_parallel(
     grade_fact[[grade_code]]$all$tetrachoric,
     paste0(item_sets$all$short_label, " | Tetrachoric")
@@ -1365,14 +1294,6 @@ for (grade_code in report_grades) {
   plot_scree_parallel(
     grade_fact[[grade_code]]$all$pearson,
     paste0(item_sets$all$short_label, " | Pearson (phi)")
-  )
-  plot_scree_parallel(
-    grade_fact[[grade_code]]$no_select$tetrachoric,
-    paste0(item_sets$no_select$short_label, " | Tetrachoric")
-  )
-  plot_scree_parallel(
-    grade_fact[[grade_code]]$no_select$pearson,
-    paste0(item_sets$no_select$short_label, " | Pearson (phi)")
   )
   mtext(paste0(unname(grade_display[grade_code]), ": Scree and parallel analysis"),
         side = 3, outer = TRUE, line = 0.2, cex = 1.05, font = 2)
@@ -1382,9 +1303,11 @@ for (grade_code in report_grades) {
 
 # Preliminary PCA
 
-Principal component solutions are fit with `psych::principal()` for 1 through `r max_components` components (unrotated for 1 component; varimax rotation for 2 or more). Loadings smaller than `r loading_cutoff` in absolute value are shown as `.` to keep patterns readable.
+Principal component solutions are fit with `psych::principal()` for 1 through `r max_components` components (unrotated for 1 component; varimax rotation for 2 or more). Loadings smaller than `r loading_cutoff` in absolute value are shown as `.` to keep patterns readable. PCA uses the **pairwise complete cases** matrix, with `n.obs` equal to the median pairwise N.
 
-## Pooled Elementary (K to 3)
+## Pooled Elementary (K to 2)
+
+Pooled PCA uses **pairwise complete cases**. Each block below prints median pairwise N as `N_obs` and **total completion** as `N_complete`.
 
 ```{r sr_dim_pca_pooled, echo=FALSE}
 pooled_pca <- list()
@@ -1398,6 +1321,7 @@ for (set_key in names(item_sets)) {
     cat("\n", strrep("=", 75), "\n",
         item_sets[[set_key]]$label, " | ", cor_res$method_label,
         " (N_obs = ", pca_res$n_obs,
+        ", N_complete = ", cor_res$n_complete,
         ", smoothed = ", cor_res$was_smoothed, ")\n",
         strrep("=", 75), "\n", sep = "")
 
@@ -1430,11 +1354,13 @@ for (set_key in names(item_sets)) {
 
 # Preliminary factor analysis (EFA)
 
-Exploratory factor models are fit with `psych::fa()` using minimum residual extraction (`fm = "minres"`), which handles tetrachoric correlation matrices without assuming multivariate normality. Solutions span 1 through `r max_factors` factors, with oblimin rotation for multi-factor models so dimensions are allowed to correlate.
+Exploratory factor models are fit with `psych::fa()` using minimum residual extraction (`fm = "minres"`), which handles tetrachoric correlation matrices without assuming multivariate normality. Solutions span 1 through `r max_factors` factors, with oblimin rotation for multi-factor models so dimensions are allowed to correlate. EFA uses the **pairwise complete cases** matrix, with `n.obs` equal to the median pairwise N.
 
-## Pooled Elementary (K to 3)
+## Pooled Elementary (K to 2)
 
-### Fit summary across sets and methods
+### Fit summary across methods
+
+Pooled EFA uses **pairwise complete cases**. The fit table prints median pairwise N as `N_obs` and **total completion** as `N_complete`.
 
 ```{r sr_dim_efa_pooled_fit, echo=FALSE}
 pooled_efa <- list()
@@ -1460,6 +1386,7 @@ for (set_key in names(item_sets)) {
           set_label = item_sets[[set_key]]$short_label,
           method_label = cor_res$method_label,
           n_obs = efa_res$n_obs,
+          n_complete = cor_res$n_complete,
           was_smoothed = cor_res$was_smoothed
         )
       }
@@ -1476,6 +1403,8 @@ if (length(efa_fit_rows) > 0) {
 
 ### Loadings and factor correlations
 
+These loadings use the same **pairwise complete cases** EFA models.
+
 ```{r sr_dim_efa_pooled_loadings, echo=FALSE}
 for (set_key in names(item_sets)) {
   for (method_key in c("tetrachoric", "pearson")) {
@@ -1485,6 +1414,7 @@ for (set_key in names(item_sets)) {
     cat("\n", strrep("=", 75), "\n",
         item_sets[[set_key]]$label, " | ", cor_res$method_label,
         " (fm = ", efa_res$fm_method, ", N_obs = ", efa_res$n_obs,
+        ", N_complete = ", cor_res$n_complete,
         ", smoothed = ", cor_res$was_smoothed, ")\n",
         strrep("=", 75), "\n", sep = "")
 
@@ -1521,7 +1451,7 @@ for (set_key in names(item_sets)) {
 
 ## By-grade EFA fit summary
 
-To keep the report compact during this first pass, by-grade EFA reports fit indices (1 through `r max_factors` factors) for each grade with at least `r min_n_factor` scored sessions. Full loadings for a specific grade can be printed once we see which grades have stable solutions.
+To keep the report compact during this first pass, by-grade EFA reports fit indices (1 through `r max_factors` factors) for each grade with at least `r min_n_factor` scored sessions. These models use **pairwise complete cases**. The table prints median pairwise N as `N_obs` and **total completion** as `N_complete`. Full loadings for a specific grade can be printed once we see which grades have stable solutions.
 
 ```{r sr_dim_efa_grade_fit, echo=FALSE}
 grade_efa_rows <- list()
@@ -1545,6 +1475,7 @@ for (grade_code in report_grades) {
                                item_sets[[set_key]]$short_label),
             method_label = cor_res$method_label,
             n_obs = efa_res$n_obs,
+            n_complete = cor_res$n_complete,
             was_smoothed = cor_res$was_smoothed
           )
         }
@@ -1563,7 +1494,8 @@ if (length(grade_efa_rows) > 0) {
 
 # Review notes and next steps
 
-- **Select-all items (`B1-Q2`, `B1-Q3`, `B1-Q4`)**: Check whether these three items cluster together, lower KMO/MSA, or shift the first-to-second eigenvalue ratio when included.
+- **Select-all items (`B1-Q2`, `B1-Q3`, `B1-Q4`)**: Check whether these three items cluster together or show low KMO/MSA.
 - **Matrix smoothing and empty cells**: Note any subset where tetrachoric smoothing was triggered and compare its loadings against the unsmoothed Pearson (phi) solution.
-- **Candidate extraction choices**: Decide whether to keep `minres` or compare against `wls` / `uls` and whether to add `B6-Q6-1` back for a brief sensitivity check.
+- **Total-completion sensitivity**: If total-completion N is large enough, repeat the pooled EFA on sessions with a score on every scored item and check whether the factor count stays the same.
+- **Candidate extraction choices**: Decide whether to keep `minres` or compare against `wls` / `uls`.
 - **Follow-up models**: Once dimensionality looks clearer, consider ordinal CFA in `lavaan` (WLSMV) or 1PL/2PL/multidimensional IRT models, and replicate on Pre-K and Spring 2026 samples.

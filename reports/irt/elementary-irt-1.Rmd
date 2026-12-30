@@ -1,0 +1,824 @@
+---
+title: |
+    | Garden Task for Scientific Reasoning
+    | Bayesian Rasch Model (Fall 2026)
+subtitle: Elementary (K to 2)
+author: "Adriana F. Chávez De la Peña"
+date: "`r format(Sys.time(), '%Y-%m-%d')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    toc_float: true
+    theme: flatly
+    highlight: tango
+    css: "../../src/css/report.css"
+fontsize: 11pt
+---
+
+# Setup
+
+This report fits a first Bayesian Rasch model to the Fall 2026 Elementary sample (K to 2) on the Garden task. Analyses use every item in `sr_item_order` except `B6-Q6-1` and `B6-Q6-2`.
+
+Items `B6-Q6-1` and `B6-Q6-2` are excluded. Many children appear to answer both screens with the same unintended strategy: they choose the cell with the most bugs. That strategy gives the keyed answer on `B6-Q6-1` and the wrong answer on `B6-Q6-2` (as documented in `reports/data-exploration/sr-fall2026-elementary.Rmd`). Scores come from `trajectory`, which stores binary 0/1 values. Missing item scores stay missing: the likelihood uses only the observed responses.
+
+The model is a hierarchical Rasch model. Each child has one ability parameter. Ability is drawn from a grade-level normal population, so Kindergarten, Grade 1, and Grade 2 each have their own mean and standard deviation. Item discriminations are fixed at 1. The sampler is JAGS, called from R through `rjags`.
+
+```{r sr_irt_setup, echo=FALSE}
+# Fall 2026 Elementary Bayesian Rasch report.
+# Figures are saved to output/figures with prefix f26_E_irt_.
+# The fitted draws are saved to output/results.
+
+# Load the here package if not already installed.
+if(!requireNamespace("here", quietly = TRUE)){
+  install.packages("here", repos = "https://cloud.r-project.org")
+  }
+suppressPackageStartupMessages(library(here, quietly = TRUE))
+suppressMessages(here::i_am("reports/irt/elementary-irt-1.Rmd"))
+
+# Load shared packages, directories, and custom project helpers.
+package_list <- c("rjags", "coda")
+source(here::here("src", "script-routines", "set-pckgs-dirs.R"))
+
+# Grade band and analysis settings (adjust here if needed).
+report_grades <- c("K", "1", "2")
+report_grade_label <- "K to 2"
+grade_display <- c("K" = "K", "1" = "Grade 1", "2" = "Grade 2")
+task_version <- "elementary"
+
+excluded_items <- c("B6-Q6-1", "B6-Q6-2")
+random_seed <- 2026
+n_chains <- 3
+n_adapt <- 500
+n_burnin <- 1000
+n_sampling <- 1000
+n_thin <- 1
+refit_model <- FALSE
+rhat_cutoff <- 1.02
+ability_grid_low <- -4
+ability_grid_high <- 4
+ability_grid_n <- 201
+
+# Load MAGIC processing helpers and task definitions.
+load_mjs <- TRUE
+source(file.path(.dir[["processing"]], "src", "00-set-up", "load-packages.R"))
+
+.tz <- "America/Los_Angeles"
+time_zone <- "America/Los_Angeles"
+
+source(file.path(.dir[["processing"]], "src", "0_MAGIC_Data_Processing_Functions.R"))
+source(file.path(.dir[["processing"]], "src", "01-data-processing", "merge_IDs.R"))
+source(file.path(.dir[["processing"]], "src", "scientific_reasoning.R"))
+
+# Configure figure output inside output/figures via .dir[["figures"]].
+fig_prefix <- "f26_E_irt_"
+knitr::opts_chunk$set(fig.path = file.path(.dir[["figures"]], fig_prefix),
+                      dev = "png",
+                      dpi = 300,
+                      warning = FALSE,
+                      message = FALSE)
+options(width = 120)
+
+# Keep long MCMC output inside output/results.
+dir.create(.dir[["results"]], recursive = TRUE, showWarnings = FALSE)
+result_file <- here::here("output", "results", "f26_E_irt_rasch_grade.rds")
+jags_file <- here::here("output", "results", "f26_E_irt_rasch_grade.jags")
+
+cat(strrep("-", 65), "\n",
+    "Setup completed successfully.\n",
+    "Grade band: ", report_grade_label, ".\n",
+    "Excluded items: ", paste(excluded_items, collapse = ", "), ".\n",
+    "Sampler: JAGS via rjags.\n",
+    strrep("-", 65), "\n", sep = "")
+```
+
+## Helper, auxiliary, and main functions
+
+Shared project helpers are already loaded from `src/functions` by `set-pckgs-dirs.R`: `subset_KeepID()`, `subset_DropSession()`, and `count_sr_group()`. Grade selection and task cleaning are sourced from `src/script-routines`. The functions below are only the Rasch steps that are not already in `src`. They use base R, `rjags`, and `coda`.
+
+```{r sr_irt_functions, echo=FALSE}
+###########################################################################
+# Helper functions (single-step utilities)
+###########################################################################
+
+# Keep one session per child: the row with the most scored items.
+# Ties keep the earlier sr_date.
+keepOneSession_perID <- function(session_df, score_mat){
+  # Count scored items on each session row
+  n_scored <- rowSums(is.finite(score_mat))
+  session_id <- format_id(session_df[, "id"])
+  session_date <- as.character(session_df[, "sr_date"])
+  # Order so the preferred session for each id comes first
+  order_idx <- order(session_id, -n_scored, session_date)
+  keep_row <- !duplicated(session_id[order_idx])
+  output <- order_idx[keep_row]
+  output <- sort(output)
+  return(output)
+  }
+
+# Build the long table of observed 0/1 responses.
+# score_mat is a session-by-item matrix.
+buildObs_long <- function(score_mat){
+  # Locate every observed cell
+  obs_pos <- which(!is.na(score_mat), arr.ind = TRUE)
+  output <- data.frame("person" = as.integer(obs_pos[, "row"]),
+                       "item" = as.integer(obs_pos[, "col"]),
+                       "score" = as.integer(score_mat[obs_pos]),
+                       stringsAsFactors = FALSE)
+  return(output)
+  }
+
+# Summarize one posterior vector with mean, SD, and interval bounds.
+summDraw_vec <- function(draw_vec, prob_low = 0.05, prob_high = 0.95){
+  output <- c("Mean" = mean(draw_vec),
+              "SD" = stats::sd(draw_vec),
+              "Q05" = as.numeric(stats::quantile(draw_vec, prob_low)),
+              "Q50" = as.numeric(stats::quantile(draw_vec, 0.50)),
+              "Q95" = as.numeric(stats::quantile(draw_vec, prob_high)))
+  return(output)
+  }
+
+# Rasch probability of a correct response at one ability value.
+raschProb_correct <- function(ability_value, item_diff){
+  output <- stats::plogis(ability_value - item_diff)
+  return(output)
+  }
+
+# Build one JAGS initial-value list for each chain.
+makeInits_rasch <- function(n_person, n_item, n_grade, n_chain, seed_value){
+  init_list <- vector("list", n_chain)
+  for(i in seq_len(n_chain)){
+    init_list[[i]] <- list("mu_grade" = rep(0, n_grade),
+                           "sigma_grade" = rep(1, n_grade),
+                           "b_raw" = rep(0, n_item),
+                           "theta_raw" = rep(0, n_person),
+                           ".RNG.name" = "base::Wichmann-Hill",
+                           ".RNG.seed" = seed_value + i)
+    }
+  output <- init_list
+  return(output)
+  }
+
+###########################################################################
+# Auxiliary functions (plots and console summaries)
+###########################################################################
+
+# Draw one posterior density with base R graphics.
+# draw_vec is the vector of posterior draws.
+# panel_title is the title written above the panel.
+# axis_label is the horizontal-axis label.
+# show_axis_labels writes the axis titles when TRUE.
+plotPost_density <- function(draw_vec, panel_title, axis_label,
+                             show_axis_labels = TRUE){
+  dens_curve <- stats::density(draw_vec)
+  dens_at <- dens_curve[["x"]]
+  dens_height <- dens_curve[["y"]]
+  dens_peak <- max(dens_height)
+  plot(dens_at, dens_height,
+       type = "n",
+       xlim = range(dens_at),
+       ylim = c(0, dens_peak * 1.08),
+       axes = FALSE,
+       ann = FALSE)
+  graphics::polygon(c(dens_at, rev(dens_at)),
+                    c(dens_height, rep(0, length(dens_height))),
+                    col = grDevices::adjustcolor("#2c7fb8", alpha.f = 0.35),
+                    border = NA)
+  graphics::lines(dens_at, dens_height, col = "#1b4f72", lwd = 1.8)
+  graphics::abline(v = mean(draw_vec), col = "#b03a2e", lty = 2, lwd = 1.3)
+  graphics::axis(1, las = 1, line = 0, cex.axis = 0.75)
+  graphics::axis(2, las = 1, line = 0, cex.axis = 0.75)
+  graphics::box(bty = "l")
+  if(isTRUE(show_axis_labels)){
+    graphics::mtext(axis_label, side = 1, line = 2.4, cex = 0.85)
+    graphics::mtext("Density", side = 2, line = 2.4, cex = 0.85)
+    }
+  graphics::mtext(panel_title, side = 3, line = 0.9, cex = 0.95)
+  invisible(NULL)
+  }
+
+# Draw a histogram of posterior mean abilities for one grade.
+# ability_mean is the vector of posterior mean abilities.
+# panel_title is the title written above the panel.
+plotAbility_hist <- function(ability_mean, panel_title){
+  hist_obj <- hist(ability_mean, breaks = "FD", plot = FALSE)
+  hist_peak <- max(hist_obj$counts)
+  plot(NA,
+       xlim = range(hist_obj$breaks),
+       ylim = c(0, hist_peak * 1.08),
+       axes = FALSE,
+       ann = FALSE)
+  graphics::rect(hist_obj$breaks[-length(hist_obj$breaks)],
+                 0,
+                 hist_obj$breaks[-1],
+                 hist_obj$counts,
+                 col = grDevices::adjustcolor("#2c7fb8", alpha.f = 0.55),
+                 border = NA)
+  graphics::axis(1, las = 1, line = 0)
+  graphics::axis(2, las = 1, line = 0)
+  graphics::box(bty = "l")
+  graphics::mtext("Posterior mean ability", side = 1, line = 2.4, cex = 0.85)
+  graphics::mtext("Sessions", side = 2, line = 2.4, cex = 0.85)
+  graphics::mtext(panel_title, side = 3, line = 0.9, cex = 0.95)
+  invisible(NULL)
+  }
+
+# Draw a histogram of Rhat values with a vertical cutoff line.
+# rhat_value is the vector of Gelman-Rubin Rhat values.
+# cutoff_value is the vertical line drawn on the Rhat axis.
+# panel_title is the title written above the panel.
+plotRhat_hist <- function(rhat_value, cutoff_value, panel_title){
+  rhat_keep <- rhat_value[is.finite(rhat_value)]
+  rhat_low <- min(c(rhat_keep, 1), na.rm = TRUE)
+  rhat_high <- max(c(rhat_keep, cutoff_value), na.rm = TRUE)
+  rhat_pad <- max(0.002, 0.08 * (rhat_high - rhat_low))
+  hist_obj <- hist(rhat_keep, breaks = "FD", plot = FALSE)
+  hist_peak <- max(hist_obj$counts)
+  plot(NA,
+       xlim = c(rhat_low - rhat_pad, rhat_high + rhat_pad),
+       ylim = c(0, hist_peak * 1.08),
+       axes = FALSE,
+       ann = FALSE)
+  graphics::rect(hist_obj$breaks[-length(hist_obj$breaks)],
+                 0,
+                 hist_obj$breaks[-1],
+                 hist_obj$counts,
+                 col = grDevices::adjustcolor("#2c7fb8", alpha.f = 0.55),
+                 border = NA)
+  graphics::abline(v = cutoff_value, col = "#b03a2e", lty = 2, lwd = 1.6)
+  graphics::axis(1, las = 1, line = 0)
+  graphics::axis(2, las = 1, line = 0)
+  graphics::box(bty = "l")
+  graphics::mtext("Rhat", side = 1, line = 2.4, cex = 0.9)
+  graphics::mtext("Parameters", side = 2, line = 2.4, cex = 0.9)
+  graphics::mtext(panel_title, side = 3, line = 0.9, cex = 0.95)
+  graphics::legend("topright",
+                   legend = paste0("Cutoff = ", sprintf("%.2f", cutoff_value)),
+                   col = "#b03a2e",
+                   lty = 2,
+                   lwd = 1.6,
+                   bty = "n",
+                   cex = 0.85)
+  invisible(NULL)
+  }
+
+# Draw one Rasch item response curve from a posterior mean difficulty.
+# item_diff is the posterior mean difficulty.
+# ability_grid is the ability sequence used on the horizontal axis.
+# panel_title is the title written above the panel.
+# show_axis_labels writes the axis titles when TRUE.
+plotIrc_item <- function(item_diff, ability_grid, panel_title,
+                         show_axis_labels = FALSE){
+  prob_correct <- raschProb_correct(ability_grid, item_diff)
+  plot(ability_grid, prob_correct,
+       type = "n",
+       xlim = range(ability_grid),
+       ylim = c(0, 1),
+       axes = FALSE,
+       ann = FALSE)
+  graphics::abline(h = 0.5, col = "gray75", lty = 3)
+  graphics::abline(v = item_diff, col = "#b03a2e", lty = 2, lwd = 1.2)
+  graphics::lines(ability_grid, prob_correct, col = "#1b4f72", lwd = 1.8)
+  graphics::axis(1, at = seq(-4, 4, by = 2), las = 1, line = 0, cex.axis = 0.75)
+  graphics::axis(2, at = seq(0, 1, by = 0.5), las = 1, line = 0, cex.axis = 0.75)
+  graphics::box(bty = "l")
+  if(isTRUE(show_axis_labels)){
+    graphics::mtext("Ability", side = 1, line = 2.2, cex = 0.75)
+    graphics::mtext("P(correct)", side = 2, line = 2.2, cex = 0.75)
+    }
+  graphics::mtext(panel_title, side = 3, line = 0.5, cex = 0.8)
+  invisible(NULL)
+  }
+
+# Print a compact posterior summary table for named parameters.
+# draw_mat is a draws matrix.
+# param_names is the set of columns to summarize.
+# display_names is the label printed for each parameter.
+printPost_summary <- function(draw_mat, param_names, display_names = param_names){
+  summary_rows <- vector("list", length(param_names))
+  for(i in seq_along(param_names)){
+    one_name <- param_names[i]
+    one_summ <- summDraw_vec(draw_mat[, one_name])
+    summary_rows[[i]] <- data.frame("Parameter" = display_names[i],
+                                    "Mean" = round(one_summ[["Mean"]], 3),
+                                    "SD" = round(one_summ[["SD"]], 3),
+                                    "Q05" = round(one_summ[["Q05"]], 3),
+                                    "Q50" = round(one_summ[["Q50"]], 3),
+                                    "Q95" = round(one_summ[["Q95"]], 3),
+                                    stringsAsFactors = FALSE)
+    }
+  output <- do.call(rbind, summary_rows)
+  print(output, row.names = FALSE)
+  return(invisible(output))
+  }
+
+###########################################################################
+# Main functions (end-to-end Rasch routines)
+###########################################################################
+
+# Write the hierarchical Rasch JAGS model used in this report.
+writeJags_raschGrade <- function(jags_path){
+  # Store the model as text so the sampled file matches the report.
+  jags_text <- paste(
+    "model {",
+    "  # Grade-level population parameters",
+    "  for (g in 1:G) {",
+    "    mu_grade[g] ~ dnorm(0, 1)",
+    "    sigma_grade[g] ~ dnorm(0, 1) T(0,)",
+    "  }",
+    "",
+    "  # Item difficulties, then center to mean 0 after every item is defined",
+    "  for (j in 1:J) {",
+    "    b_raw[j] ~ dnorm(0, 1)",
+    "  }",
+    "  for (j in 1:J) {",
+    "    b[j] <- b_raw[j] - mean(b_raw)",
+    "  }",
+    "",
+    "  # Person abilities",
+    "  for (i in 1:N) {",
+    "    theta_raw[i] ~ dnorm(0, 1)",
+    "    theta[i] <- mu_grade[grade[i]] + sigma_grade[grade[i]] * theta_raw[i]",
+    "  }",
+    "",
+    "  # Observed item responses only",
+    "  for (k in 1:n_obs) {",
+    "    logit(p[k]) <- theta[person[k]] - b[item[k]]",
+    "    y[k] ~ dbern(p[k])",
+    "  }",
+    "}",
+    sep = "\n")
+  writeLines(jags_text, jags_path)
+  output <- jags_path
+  return(output)
+  }
+
+# Fit the hierarchical Rasch model, or reload a saved result.
+# jags_data is the list passed to JAGS.
+# result_path is the RDS file used to store draws and summaries.
+fitRasch_grade <- function(jags_data, jags_path, result_path, reuse_fit){
+  # Reload a saved fit when the report is not asking for a new sample.
+  if(isTRUE(reuse_fit) && file.exists(result_path)){
+    output <- readRDS(result_path)
+    return(output)
+    }
+  # Compile the JAGS model, adapt, burn in, and keep posterior draws.
+  init_list <- makeInits_rasch(n_person = jags_data$N,
+                               n_item = jags_data$J,
+                               n_grade = jags_data$G,
+                               n_chain = n_chains,
+                               seed_value = random_seed)
+  cat("Adapting ", n_chains, " JAGS chains at ",
+      format(Sys.time(), "%H:%M:%S"), ".\n", sep = "")
+  jags_mod <- rjags::jags.model(file = jags_path,
+                                data = jags_data,
+                                inits = init_list,
+                                n.chains = n_chains,
+                                n.adapt = n_adapt,
+                                quiet = FALSE)
+  cat("Burn-in: ", n_burnin, " iterations at ",
+      format(Sys.time(), "%H:%M:%S"), ".\n", sep = "")
+  stats::update(jags_mod, n.iter = n_burnin, progress.bar = "text")
+  cat("Sampling: ", n_sampling, " iterations at ",
+      format(Sys.time(), "%H:%M:%S"), ".\n", sep = "")
+  mcmc_samples <- rjags::coda.samples(model = jags_mod,
+                                      variable.names = c("mu_grade", "sigma_grade",
+                                                         "b", "theta"),
+                                      n.iter = n_sampling,
+                                      thin = n_thin,
+                                      progress.bar = "text")
+  # Combine chains, then check convergence only for grade and item parameters.
+  # Person abilities stay in the saved draws, but they are left out of Rhat
+  # because checking every child makes coda extremely slow.
+  draw_mat <- as.matrix(mcmc_samples)
+  core_names <- colnames(draw_mat)[grepl("^(mu_grade|sigma_grade|b)\\[",
+                                         colnames(draw_mat))]
+  mcmc_core <- mcmc_samples[, core_names]
+  cat("Checking Rhat and effective sample size at ",
+      format(Sys.time(), "%H:%M:%S"), ".\n", sep = "")
+  rhat_mat <- tryCatch(coda::gelman.diag(mcmc_core, multivariate = FALSE)$psrf,
+                       error = function(err_obj){ NULL })
+  ess_vec <- coda::effectiveSize(mcmc_core)
+  output <- list("draws" = draw_mat,
+                 "rhat" = rhat_mat,
+                 "ess" = ess_vec,
+                 "n_person" = jags_data$N,
+                 "n_item" = jags_data$J,
+                 "n_grade" = jags_data$G,
+                 "n_obs" = jags_data$n_obs,
+                 "n_chains" = n_chains,
+                 "n_adapt" = n_adapt,
+                 "n_burnin" = n_burnin,
+                 "n_sampling" = n_sampling,
+                 "n_thin" = n_thin)
+  saveRDS(output, result_path)
+  return(output)
+  }
+```
+
+# Data and sample
+
+We apply the Fall 2026 Elementary filtering used in `sr-fall2026-elementary.Rmd`, through `select-grades.R` and `clean-data.R` in `src/script-routines`: only grades `K`, `1`, and `2` are kept. Elementary children should take the 22-item task. An elementary child with a 16-item Head Start session is treated as invalid, and that session is dropped.
+
+```{r sr_irt_load_data, echo=FALSE}
+sr_trial_file <- file.path(.dir[["processed"]], "sr_trial_26f.rds")
+sr_comp_file <- file.path(.dir[["processed"]], "sr_comp_26f_adri-lists.rds")
+id_list_file <- file.path(.dir[["processed"]], "idlist_26f.rds")
+
+sr_trial <- readRDS(sr_trial_file)
+sr_comp <- readRDS(sr_comp_file)
+id_list <- readRDS(id_list_file)
+```
+
+```{r sr_irt_select_grades, code=readLines(here::here("src", "script-routines", "select-grades.R"))}
+```
+
+```{r sr_irt_clean_data, code=readLines(here::here("src", "script-routines", "clean-data.R"))}
+```
+
+```{r sr_irt_sample_summary, echo=FALSE}
+sr_quit <- sr_comp[["sr_quit"]]
+trajectory <- sr_comp[["trajectory"]]
+
+# Attach roster grade to each kept trajectory row.
+roster_match <- match(format_id(trajectory[, "id"]), id_list[, "id"])
+trajectory[, "grade"] <- as.character(id_list[roster_match, "grade"])
+
+# Mark roster rows that still have a kept Scientific Reasoning session.
+id_list[, "has_sr"] <- id_list[, "id"] %in% unique(format_id(sr_quit[, "id"]))
+
+n_unique_ids <- length(unique(format_id(trajectory[, "id"])))
+n_dup_ids <- nrow(trajectory) - n_unique_ids
+
+cat("Source file: sr_comp_26f_adri-lists.rds (modified ",
+    format(file.mtime(sr_comp_file), "%Y-%m-%d %H:%M"), ")\n",
+    "Roster rows kept: ", nrow(id_list), " of ", n_roster_all, "\n",
+    "Scientific Reasoning sessions after grade cut: ", n_sessions_after_grade,
+    " of ", n_sessions_all, "\n",
+    "16-item Head Start sessions dropped: ", n_hs_drop, "\n",
+    "Sessions kept after cleaning: ", nrow(trajectory),
+    " (unique IDs: ", n_unique_ids, "; repeated-ID rows: ", n_dup_ids, ")\n\n",
+    sep = "")
+
+# Print children with Scientific Reasoning data by grade.
+grade_char <- as.character(id_list[, "grade"])
+grade_n <- count_sr_group(grade_char, report_grades, id_list[, "has_sr"])
+names(grade_n)[1] <- "Grade"
+cat("Children with Scientific Reasoning data by grade\n\n")
+print(grade_n, row.names = FALSE)
+```
+
+# Items used in the Rasch model
+
+The Rasch model uses the 22-item Elementary screen order after `B6-Q6-1` and `B6-Q6-2` are removed. A session enters the model when it has a roster grade in K to 2 and at least one scored item in that set. If a child has more than one kept session, the model keeps the session with the most scored items, and a remaining tie keeps the earlier date.
+
+```{r sr_irt_score_matrix, echo=FALSE}
+# Use every screen-order item except B6-Q6-1 and B6-Q6-2.
+scored_items <- setdiff(sr_item_order, excluded_items)
+n_items_model <- length(scored_items)
+
+# Build the session-by-item score matrix.
+score_mat_all <- as.matrix(trajectory[, scored_items, drop = FALSE])
+mode(score_mat_all) <- "numeric"
+colnames(score_mat_all) <- scored_items
+
+# Keep sessions with a roster grade and at least one scored item.
+has_grade <- trajectory[, "grade"] %in% report_grades
+has_score <- rowSums(is.finite(score_mat_all)) > 0
+keep_session <- has_grade & has_score
+trajectory_irt <- trajectory[keep_session, , drop = FALSE]
+score_mat_irt <- score_mat_all[keep_session, , drop = FALSE]
+
+# Keep one session per child.
+keep_one <- keepOneSession_perID(trajectory_irt, score_mat_irt)
+trajectory_irt <- trajectory_irt[keep_one, , drop = FALSE]
+score_mat_irt <- score_mat_irt[keep_one, , drop = FALSE]
+rownames(trajectory_irt) <- NULL
+rownames(score_mat_irt) <- NULL
+
+# Drop items with no observed score or with zero variance.
+item_n <- colSums(is.finite(score_mat_irt))
+item_sd <- apply(score_mat_irt, 2, function(col_vals){
+  valid_vals <- col_vals[is.finite(col_vals)]
+  if(length(valid_vals) < 2){
+    return(NA_real_)
+    }
+  stats::sd(valid_vals)
+  })
+keep_item <- is.finite(item_sd) & (item_sd > 0)
+dropped_items <- scored_items[!keep_item]
+scored_items <- scored_items[keep_item]
+score_mat_irt <- score_mat_irt[, scored_items, drop = FALSE]
+n_items_model <- length(scored_items)
+
+# Keep only observed scores in the long table passed to JAGS.
+score_mat_irt[!is.finite(score_mat_irt)] <- NA_real_
+obs_long <- buildObs_long(score_mat_irt)
+grade_index <- match(trajectory_irt[, "grade"], report_grades)
+n_obs <- nrow(obs_long)
+
+cat("Items requested: ", length(setdiff(sr_item_order, excluded_items)), "\n",
+    "Items kept in the Rasch model: ", n_items_model, "\n",
+    "Sessions in the Rasch model: ", nrow(score_mat_irt), "\n",
+    "Observed item responses: ", n_obs, "\n",
+    "Total completion (score on every kept item): ",
+    sum(stats::complete.cases(score_mat_irt)), "\n", sep = "")
+if(length(dropped_items) > 0){
+  cat("Dropped constant or empty items: ",
+      paste(dropped_items, collapse = ", "), "\n", sep = "")
+  }
+
+# Item descriptives in screen order.
+item_table <- data.frame("Item" = scored_items,
+                         "N" = as.integer(colSums(!is.na(score_mat_irt))),
+                         "Missing" = as.integer(colSums(is.na(score_mat_irt))),
+                         "Mean" = round(colMeans(score_mat_irt, na.rm = TRUE), 3),
+                         "SD" = round(apply(score_mat_irt, 2, stats::sd, na.rm = TRUE), 3),
+                         stringsAsFactors = FALSE)
+cat("\nItem descriptives for the Rasch sample\n\n")
+print(item_table, row.names = FALSE)
+
+# Sessions kept in the model, by grade.
+grade_counts <- as.integer(table(factor(trajectory_irt[, "grade"], levels = report_grades)))
+grade_summary <- data.frame("Grade" = c(unname(grade_display[report_grades]), "Total"),
+                            "Sessions" = c(grade_counts, sum(grade_counts)),
+                            "Percent" = c(round(100 * grade_counts / sum(grade_counts), 1), 100.0),
+                            stringsAsFactors = FALSE)
+cat("\nRasch sessions by grade\n\n")
+print(grade_summary, row.names = FALSE)
+```
+
+# Model
+
+Let \( y_{ij} \) be the 0/1 score of child \( i \) on item \( j \). The Rasch likelihood is
+
+\[
+y_{ij} \sim \mathrm{Bernoulli}(p_{ij}), \qquad
+\mathrm{logit}(p_{ij}) = \theta_i - b_j.
+\]
+
+Ability follows a grade-level population distribution:
+
+\[
+\theta_i \sim \mathrm{Normal}(\mu_{g[i]}, \sigma_{g[i]}).
+\]
+
+The sampler uses a noncentered form, \( \theta_i = \mu_{g[i]} + \sigma_{g[i]} \theta_i^{\mathrm{raw}} \) with \( \theta_i^{\mathrm{raw}} \sim \mathrm{Normal}(0, 1) \). Item difficulties are recentered so that their mean is 0 on every draw. That constraint sets the origin of the ability scale. Grade means can then differ from one another.
+
+Priors are weakly informative on the logit scale. In JAGS, `dnorm` is written with a mean and a precision, so `dnorm(0, 1)` is a normal prior with mean 0 and variance 1:
+
+- \( \mu_g \sim \mathrm{Normal}(0, 1) \)
+- \( \sigma_g \sim \mathrm{Normal}(0, 1) \) truncated below at 0
+- unconstrained item parameters \( \sim \mathrm{Normal}(0, 1) \)
+- \( \theta_i^{\mathrm{raw}} \sim \mathrm{Normal}(0, 1) \)
+
+Only observed scores are passed to JAGS, in a long table with one row per scored response. Missing cells never enter the likelihood.
+
+```{r sr_irt_write_jags, echo=FALSE}
+writeJags_raschGrade(jags_file)
+cat("JAGS model written to:\n", jags_file, "\n\n", sep = "")
+cat(paste(readLines(jags_file), collapse = "\n"), "\n", sep = "")
+```
+
+# Fit
+
+The first knit compiles the JAGS model and draws `r n_chains` chains. Each chain uses `r n_adapt` adaptation iterations, `r n_burnin` burn-in iterations, and `r n_sampling` saved iterations, with thinning `r n_thin`. These shorter chains keep the first report practical for the Elementary sample. `rjags` runs the chains one after another, so this chunk is still the slow step. Later knits reload `output/results/f26_E_irt_rasch_grade.rds` unless `refit_model` is set to `TRUE` in the setup chunk. Convergence checks use only the grade and item parameters. If `Rhat` is still high, raise the iteration counts in the setup chunk and refit.
+
+```{r sr_irt_fit, echo=FALSE}
+jags_data <- list("N" = nrow(score_mat_irt),
+                  "J" = ncol(score_mat_irt),
+                  "G" = length(report_grades),
+                  "n_obs" = nrow(obs_long),
+                  "person" = obs_long[, "person"],
+                  "item" = obs_long[, "item"],
+                  "y" = obs_long[, "score"],
+                  "grade" = as.integer(grade_index))
+
+reuse_fit <- (!isTRUE(refit_model)) && file.exists(result_file)
+if(isTRUE(reuse_fit)){
+  saved_result <- readRDS(result_file)
+  same_fit <- identical(saved_result[["n_person"]], nrow(score_mat_irt)) &&
+    identical(saved_result[["n_item"]], ncol(score_mat_irt)) &&
+    identical(saved_result[["n_obs"]], nrow(obs_long))
+  if(!isTRUE(same_fit)){
+    reuse_fit <- FALSE
+    cat("Saved Rasch draws do not match the current item set. Refitting.\n")
+    }
+  }
+if(isTRUE(reuse_fit)){
+  cat("Reloading saved Rasch draws from:\n", result_file, "\n", sep = "")
+  }else{
+  cat("Sampling the hierarchical Rasch model in JAGS.\n")
+  }
+
+rasch_result <- fitRasch_grade(jags_data, jags_file, result_file, reuse_fit)
+draw_mat <- rasch_result[["draws"]]
+
+cat("\nSaved / fitted sample size\n",
+    "Persons: ", rasch_result[["n_person"]], "\n",
+    "Items: ", rasch_result[["n_item"]], "\n",
+    "Grades: ", rasch_result[["n_grade"]], "\n",
+    "Observed responses: ", rasch_result[["n_obs"]], "\n",
+    "Chains: ", rasch_result[["n_chains"]], "\n",
+    "Saved draws per chain: ", rasch_result[["n_sampling"]] / rasch_result[["n_thin"]], "\n",
+    sep = "")
+```
+
+## Convergence
+
+The table below reports posterior summaries, Gelman-Rubin `Rhat`, and effective sample size for the grade population parameters and the item difficulties. `Rhat` values near 1 and larger effective sample sizes support using the saved draws for the displays that follow. The histogram after the table shows the `Rhat` distribution for those same parameters, with a vertical cutoff at `r rhat_cutoff`.
+
+```{r sr_irt_convergence, echo=FALSE}
+# Name the monitored parameters in report order.
+mu_names <- paste0("mu_grade[", seq_along(report_grades), "]")
+sigma_names <- paste0("sigma_grade[", seq_along(report_grades), "]")
+b_names <- paste0("b[", seq_len(n_items_model), "]")
+theta_names <- paste0("theta[", seq_len(nrow(score_mat_irt)), "]")
+conv_names <- c(mu_names, sigma_names, b_names)
+
+conv_rows <- vector("list", length(conv_names))
+rhat_mat <- rasch_result[["rhat"]]
+ess_vec <- rasch_result[["ess"]]
+for(i in seq_along(conv_names)){
+  one_name <- conv_names[i]
+  one_summ <- summDraw_vec(draw_mat[, one_name])
+  one_rhat <- NA_real_
+  if(!is.null(rhat_mat) && one_name %in% rownames(rhat_mat)){
+    one_rhat <- rhat_mat[one_name, "Point est."]
+    }
+  one_ess <- NA_real_
+  if(one_name %in% names(ess_vec)){
+    one_ess <- as.numeric(ess_vec[[one_name]])
+    }
+  conv_rows[[i]] <- data.frame("Parameter" = one_name,
+                               "Mean" = round(one_summ[["Mean"]], 3),
+                               "SD" = round(one_summ[["SD"]], 3),
+                               "Q05" = round(one_summ[["Q05"]], 3),
+                               "Q95" = round(one_summ[["Q95"]], 3),
+                               "Rhat" = round(one_rhat, 3),
+                               "n_eff" = round(one_ess, 0),
+                               stringsAsFactors = FALSE)
+  }
+conv_table <- do.call(rbind, conv_rows)
+print(conv_table, row.names = FALSE)
+
+rhat_max <- max(conv_table$Rhat, na.rm = TRUE)
+cat("\nLargest Rhat among these parameters: ", sprintf("%.3f", rhat_max), "\n", sep = "")
+```
+
+```{r sr_irt_rhat_hist, echo=FALSE, fig.width=6.5, fig.height=4.4}
+plotRhat_hist(conv_table$Rhat,
+              cutoff_value = rhat_cutoff,
+              panel_title = "Rhat distribution for grade and item parameters")
+```
+
+# Posterior summaries
+
+```{r sr_irt_post_tables, echo=FALSE}
+cat("Grade-level ability means\n\n")
+printPost_summary(draw_mat, mu_names, unname(grade_display[report_grades]))
+cat("\nGrade-level ability standard deviations\n\n")
+printPost_summary(draw_mat, sigma_names, unname(grade_display[report_grades]))
+
+# Item difficulties, labeled with the item names.
+b_mean <- vapply(b_names, function(one_name){ mean(draw_mat[, one_name]) }, numeric(1))
+b_sd <- vapply(b_names, function(one_name){ stats::sd(draw_mat[, one_name]) }, numeric(1))
+b_q05 <- vapply(b_names, function(one_name){
+  as.numeric(stats::quantile(draw_mat[, one_name], 0.05))
+  }, numeric(1))
+b_q95 <- vapply(b_names, function(one_name){
+  as.numeric(stats::quantile(draw_mat[, one_name], 0.95))
+  }, numeric(1))
+item_post <- data.frame("Item" = scored_items,
+                        "Mean" = round(b_mean, 3),
+                        "SD" = round(b_sd, 3),
+                        "Q05" = round(b_q05, 3),
+                        "Q95" = round(b_q95, 3),
+                        "P_obs" = round(colMeans(score_mat_irt, na.rm = TRUE), 3),
+                        stringsAsFactors = FALSE)
+cat("\nItem difficulties (mean difficulty constrained to 0)\n\n")
+print(item_post, row.names = FALSE)
+
+# Posterior mean ability for each session.
+theta_mean <- vapply(theta_names, function(one_name){ mean(draw_mat[, one_name]) }, numeric(1))
+ability_table <- data.frame("Grade" = unname(grade_display[report_grades]),
+                            "N" = grade_counts,
+                            "Mean" = NA_real_,
+                            "SD" = NA_real_,
+                            stringsAsFactors = FALSE)
+for(i in seq_along(report_grades)){
+  in_grade <- trajectory_irt[, "grade"] %in% report_grades[i]
+  ability_table[i, "Mean"] <- round(mean(theta_mean[in_grade]), 3)
+  ability_table[i, "SD"] <- round(stats::sd(theta_mean[in_grade]), 3)
+  }
+cat("\nPosterior mean ability by grade\n\n")
+print(ability_table, row.names = FALSE)
+```
+
+# Posterior distributions
+
+The figures below show marginal posterior densities. The dashed line marks the posterior mean. Grade-level panels come first, then the item-difficulty grid, then histograms of posterior mean ability.
+
+## Grade-level ability means
+
+```{r sr_irt_post_mu, echo=FALSE, fig.width=9, fig.height=3.4}
+par(mfrow = c(1, 3), mar = c(4.2, 4.2, 2.4, 0.8), oma = c(0, 0, 1.4, 0))
+for(i in seq_along(report_grades)){
+  plotPost_density(draw_mat[, mu_names[i]],
+                   panel_title = unname(grade_display[report_grades[i]]),
+                   axis_label = "Ability mean")
+  }
+mtext("Posterior densities of grade-level ability means",
+      side = 3, outer = TRUE, line = 0.2, cex = 1.05, font = 2)
+```
+
+## Grade-level ability standard deviations
+
+```{r sr_irt_post_sigma, echo=FALSE, fig.width=9, fig.height=3.4}
+par(mfrow = c(1, 3), mar = c(4.2, 4.2, 2.4, 0.8), oma = c(0, 0, 1.4, 0))
+for(i in seq_along(report_grades)){
+  plotPost_density(draw_mat[, sigma_names[i]],
+                   panel_title = unname(grade_display[report_grades[i]]),
+                   axis_label = "Ability SD")
+  }
+mtext("Posterior densities of grade-level ability standard deviations",
+      side = 3, outer = TRUE, line = 0.2, cex = 1.05, font = 2)
+```
+
+## Item difficulties
+
+```{r sr_irt_post_items, echo=FALSE, fig.width=10, fig.height=12}
+n_panel_row <- 5
+n_panel_col <- 5
+par(mfrow = c(n_panel_row, n_panel_col),
+    mar = c(3.4, 3.4, 1.8, 0.6),
+    oma = c(0, 0, 1.6, 0))
+for(i in seq_along(scored_items)){
+  plotPost_density(draw_mat[, b_names[i]],
+                   panel_title = scored_items[i],
+                   axis_label = "Difficulty",
+                   show_axis_labels = FALSE)
+  }
+# Fill unused panels so the grid stays aligned.
+n_empty <- (n_panel_row * n_panel_col) - n_items_model
+if(n_empty > 0){
+  for(i in seq_len(n_empty)){
+    plot.new()
+    }
+  }
+mtext("Posterior densities of item difficulties",
+      side = 3, outer = TRUE, line = 0.2, cex = 1.05, font = 2)
+```
+
+## Posterior mean ability by grade
+
+These histograms use one posterior mean ability per session. They describe the estimated person locations after the model has been fit. They are not themselves the hierarchical population densities.
+
+```{r sr_irt_ability_hist, echo=FALSE, fig.width=9, fig.height=3.4}
+par(mfrow = c(1, 3), mar = c(4.2, 4.2, 2.4, 0.8), oma = c(0, 0, 1.4, 0))
+for(i in seq_along(report_grades)){
+  in_grade <- trajectory_irt[, "grade"] %in% report_grades[i]
+  plotAbility_hist(theta_mean[in_grade],
+                   panel_title = paste0(unname(grade_display[report_grades[i]]),
+                                        " (N = ", sum(in_grade), ")"))
+  }
+mtext("Posterior mean ability by grade",
+      side = 3, outer = TRUE, line = 0.2, cex = 1.05, font = 2)
+```
+
+# Item response curves
+
+Each panel uses the posterior mean difficulty for that item. The curve is the Rasch probability of a correct response,
+
+\[
+P(y_{ij} = 1 \mid \theta) = \frac{1}{1 + \exp(-(\theta - \hat b_j))}.
+\]
+
+The dashed vertical line marks \( \hat b_j \), where the curve crosses 0.50. Items appear in screen order.
+
+```{r sr_irt_irc_grid, echo=FALSE, fig.width=10, fig.height=12}
+ability_grid <- seq(ability_grid_low, ability_grid_high, length.out = ability_grid_n)
+par(mfrow = c(5, 5),
+    mar = c(3.4, 3.4, 1.8, 0.6),
+    oma = c(0, 0, 1.6, 0))
+for(i in seq_along(scored_items)){
+  plotIrc_item(item_diff = b_mean[i],
+               ability_grid = ability_grid,
+               panel_title = scored_items[i],
+               show_axis_labels = FALSE)
+  }
+n_empty <- 25 - n_items_model
+if(n_empty > 0){
+  for(i in seq_len(n_empty)){
+    plot.new()
+    }
+  }
+mtext("Rasch item response curves from posterior mean difficulties",
+      side = 3, outer = TRUE, line = 0.2, cex = 1.05, font = 2)
+```
+
+# Review notes and next steps
+
+- **Convergence**: If any `Rhat` stays above 1.01, or if effective sample sizes stay small, increase burn-in and saved iterations, or refit with `refit_model <- TRUE`.
+- **Missing responses**: This first model treats omitted items as missing in the likelihood. A later pass can compare total-completion sessions with the current observed-response sample.
