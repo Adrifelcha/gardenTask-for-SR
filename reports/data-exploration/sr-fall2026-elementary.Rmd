@@ -30,13 +30,14 @@ suppressPackageStartupMessages(library(here, quietly = TRUE))
 suppressMessages(here::i_am("reports/data-exploration/sr-fall2026-elementary.Rmd"))
 
 # Shared project and Dropbox directories. 
-package_list <- c("corrplot", "psych")
+package_list <- c("corrplot", "psych", "nnet")
 source(here::here("src", "script-routines", "set-pckgs-dirs.R"))
 
 # Grades kept in this report.
 report_grades <- c("K", "1", "2")
 report_grade_label <- "K to 2"
 grade_title <- c("K" = "K", "1" = "Grade 1", "2" = "Grade 2")
+task_version <- "elementary"
 
 load_mjs <- TRUE
 source(file.path(.dir[["processing"]], "src", "00-set-up", "load-packages.R"))
@@ -61,15 +62,13 @@ This report sources the file `scientific_reasoning.R` from the MAGIC processing 
 
 ```{r, sr_load_script}
 source(file.path(.dir[["processing"]], "src", "scientific_reasoning.R"))
-```
-
-The order in which the 22 items appear on screen is:
-
-```{r, sr_item_order, echo=FALSE}
-print(sr_item_order)
 
 n_items <- length(sr_item_order)
-cat("Number of items: ", n_items, "\n", sep = "")
+```
+
+```{r, sr_item_order, echo=FALSE}
+cat("The ", n_items, " items in this task are:\n",
+    paste(sr_item_order, collapse = " "), "\n", sep = "")
 ```
 
 # Fall 2026 data
@@ -130,50 +129,14 @@ cat("Last modified: ", format(file.mtime(id_list_file), "%Y-%m-%d %H:%M"), "\n",
 
 ## Select the Elementary sample
 
-```{r, sr_select_elementary_sample}
-###########################################################
-# Keep Elementary roster rows and their sessions.
-###########################################################
-
-# Keep roster rows in grades K, 1, and 2.
-id_list <- id_list[as.character(id_list[, "grade"]) %in% report_grades, , drop = FALSE]
-rownames(id_list) <- NULL
-keep_id <- id_list[, "id"]
-
-# Keep sessions for those children.
-sr_trial <- subset_KeepID(sr_trial, keep_id)
-sr_comp <- subset_KeepID(sr_comp, keep_id)
+```{r, sr_select_elementary_sample, code=readLines(here::here("src", "script-routines", "select-grades.R"))}
 ```
 
 ## Data cleaning
 
 Elementary children should take the 22-item task. An elementary child with a 16-item Head Start session is treated as invalid, and that session is dropped. 
 
-```{r, sr_data_cleaning}
-###########################################################
-# Drop 16-item Head Start sessions.
-###########################################################
-
-# Identify the 16-item task version from the session form.
-sr_quit_before <- sr_comp[["sr_quit"]]
-head_start_row <- as.character(sr_quit_before[, "sr_form"]) %in% "head_start"
-hs_form_key <- paste(format_id(sr_quit_before[head_start_row, "id"]),
-                     as.character(sr_quit_before[head_start_row, "sr_date"]))
-
-# The 16-item trajectory should contain those same Head Start sessions.
-trajectory_hs <- sr_comp[["trajectory_hs"]]
-hs_traj_key <- paste(format_id(trajectory_hs[, "id"]),
-                     as.character(trajectory_hs[, "sr_date"]))
-if (!setequal(hs_form_key, hs_traj_key)) {
-  stop("Head Start form sessions and the 16-item trajectory do not match.")
-}
-
-# Drop the 16-item task version. Item counts are not used for this drop.
-hs_drop_key <- hs_form_key
-n_hs_drop <- length(hs_drop_key)
-n_sessions_after_grade <- nrow(sr_quit_before)
-sr_trial <- subset_DropSession(sr_trial, hs_drop_key)
-sr_comp <- subset_DropSession(sr_comp, hs_drop_key)
+```{r, sr_data_cleaning, code=readLines(here::here("src", "script-routines", "clean-data.R"))}
 ```
 
 ## Sample description
@@ -346,7 +309,6 @@ multi_ids <- id_counts[id_counts > 1]
 ```{r, sr_quit_summary, echo=FALSE}
 quit_how <- as.character(sr_metrics[ , "sr_quit_how"])
 how_levels <- c("no_exit", "end_game", "end_session")
-how_levels <- how_levels[how_levels %in% unique(quit_how)]
 how_tab <- as.data.frame(table(factor(quit_how, levels = how_levels)),
   stringsAsFactors = FALSE)
 names(how_tab) <- c("How ended", "Sessions")
@@ -560,9 +522,6 @@ grade_label <- as.character(trajectory[, "grade"])
 correct_group <- c(observed_grades, "Total")
 correct_fill <- c("K" = "#FF8C00",
                   "1" = "#2EBE4F", "2" = "#3B82F6", "Total" = "#333333")
-bar_group <- c(observed_grades, "Everyone")
-bar_fill <- c(correct_fill[observed_grades], Everyone = unname(correct_fill["Total"]))
-n_bar <- length(bar_group)
 
 mean_tab <- data.frame(Grade = correct_group, stringsAsFactors = FALSE, check.names = FALSE)
 n_tab <- data.frame(Grade = correct_group, stringsAsFactors = FALSE, check.names = FALSE)
@@ -967,7 +926,7 @@ layout(1)
 par(mar = old_mar, oma = old_oma)
 ```
 
-## Response distribution by item
+## Responses by item type
 
 ### Four-choice
 
@@ -1018,6 +977,9 @@ n_place <- length(place_levels)
 n_col <- 3
 n_panel <- length(afc_plot_items)
 n_row <- ceiling(n_panel / n_col)
+bar_group <- c(observed_grades, "Everyone")
+bar_fill <- c(correct_fill[observed_grades], Everyone = unname(correct_fill["Total"]))
+n_bar <- length(bar_group)
 group_width <- 0.84
 bar_width <- group_width / n_bar
 
@@ -1247,11 +1209,9 @@ The following figure identifiew shich objects were selected at submit, by grade.
 
 ```{r, sr_item_select_by_grade, fig.height=13, fig.width=14, echo=FALSE}
 # Select-all responses for the sessions kept in this report.
-select_response <- sr_comp[["multiselect"]]
-
 # Wide 1/0 columns: 1 means the object was still selected at submit.
-# select_response already excludes dropped 16-item Head Start sessions.
-select_id <- format_id(select_response[, "id"])
+# sr_comp[["multiselect"]] already excludes dropped 16-item Head Start sessions.
+select_id <- format_id(sr_comp[["multiselect"]][, "id"])
 select_grade <- as.character(id_list[match(select_id, id_list[, "id"]), "grade"])
 
 n_panel <- length(sr_select_items)
@@ -1273,7 +1233,7 @@ for (panel_i in seq_len(n_panel)) {
   n_object <- length(object_stem)
   object_label <- vapply(object_name, scene_plant_lines, character(1))
 
-  object_mat <- as.matrix(select_response[, object_cols, drop = FALSE])
+  object_mat <- as.matrix(sr_comp[["multiselect"]][, object_cols, drop = FALSE])
   mode(object_mat) <- "numeric"
   reached <- rowSums(!is.na(object_mat)) > 0
   object_mat <- object_mat[reached, , drop = FALSE]
@@ -1354,10 +1314,10 @@ for (panel_i in seq_len(n_panel)) {
   item_stem <- tolower(gsub("-", "_", one_item))
   object_stem <- sr_object_stem(sr_select_objects[[one_item]])
   object_cols <- paste0(item_stem, "_", object_stem)
-  object_cols <- object_cols[object_cols %in% names(select_response)]
+  object_cols <- object_cols[object_cols %in% names(sr_comp[["multiselect"]])]
   object_stem <- sub(paste0("^", item_stem, "_"), "", object_cols)
 
-  object_mat <- as.matrix(select_response[, object_cols, drop = FALSE])
+  object_mat <- as.matrix(sr_comp[["multiselect"]][, object_cols, drop = FALSE])
   mode(object_mat) <- "numeric"
   reached <- rowSums(!is.na(object_mat)) > 0
   object_mat <- object_mat[reached, , drop = FALSE]
@@ -1491,7 +1451,7 @@ for (one_item in sr_select_items) {
   is_target_object <- sr_is_expected_object(one_item, object_stem)
   n_target_object <- sum(is_target_object)
 
-  object_mat <- as.matrix(select_response[, object_cols, drop = FALSE])
+  object_mat <- as.matrix(sr_comp[["multiselect"]][, object_cols, drop = FALSE])
   mode(object_mat) <- "numeric"
   reached <- rowSums(!is.na(object_mat)) > 0
   object_mat <- object_mat[reached, , drop = FALSE]
@@ -1582,6 +1542,3194 @@ par(op)
 ```
 
 
+## Individual items check
+
+### Classical difficulty and discriminability
+
+The next table shows the classical difficulty and discriminability indices of each item, in screen order. Discriminability cells use complete sessions.
+
+```{r, sr_item_index_table, echo=FALSE, results="asis"}
+# Groups shown under each index title.
+group_name <- c("Total", observed_grades)
+group_label <- c("Total", unname(grade_title[observed_grades]))
+n_group <- length(group_name)
+n_index_item <- length(sr_item_order)
+
+# Store difficulty and discriminability for each item and group.
+diff_mat <- matrix(NA_real_, nrow = n_index_item, ncol = n_group)
+disc_mat <- matrix(NA_real_, nrow = n_index_item, ncol = n_group)
+rownames(diff_mat) <- sr_item_order
+rownames(disc_mat) <- sr_item_order
+colnames(diff_mat) <- group_name
+colnames(disc_mat) <- group_name
+
+# Fill one group at a time.
+for(a in seq_len(n_group)){
+  in_group <- rep(TRUE, nrow(trajectory))
+  if(!(group_name[a] %in% "Total")){
+    in_group <- grade_label %in% group_name[a]
+    }
+  score_mat <- as.matrix(trajectory[in_group, sr_item_order, drop = FALSE])
+  mode(score_mat) <- "numeric"
+  for(i in seq_len(n_index_item)){
+    item_score <- score_mat[, i]
+    diff_keep <- is.finite(item_score)
+    if(sum(diff_keep) > 0){
+      diff_mat[i, a] <- mean(item_score[diff_keep])
+      }
+    rest_mat <- score_mat[, -i, drop = FALSE]
+    keep_session <- complete.cases(rest_mat) & is.finite(item_score)
+    rest_score <- rowSums(rest_mat)
+    if(sum(keep_session) >= 2){
+      item_keep <- item_score[keep_session]
+      rest_keep <- rest_score[keep_session]
+      if(is.finite(sd(item_keep)) && is.finite(sd(rest_keep)) &&
+         sd(item_keep) > 0 && sd(rest_keep) > 0){
+        disc_mat[i, a] <- cor(item_keep, rest_keep)
+        }
+      }
+    }
+  }
+
+# Print a table with a merged title over each index.
+cat("<div class=\"sr-index-wrap\">\n")
+cat("<table class=\"sr-index-table\">\n")
+cat("<thead>\n<tr>\n")
+cat("<th rowspan=\"2\">Item</th>\n")
+cat("<th rowspan=\"2\">Type</th>\n")
+cat("<th colspan=\"", n_group, "\">Difficulty</th>\n", sep = "")
+cat("<th colspan=\"", n_group, "\" class=\"sr-index-split\">Discriminability</th>\n",
+    sep = "")
+cat("</tr>\n<tr>\n")
+for(a in seq_len(n_group)){
+  cat("<th>", group_label[a], "</th>\n", sep = "")
+  }
+for(a in seq_len(n_group)){
+  split_attr <- ""
+  if(a == 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th", split_attr, ">", group_label[a], "</th>\n", sep = "")
+  }
+cat("</tr>\n</thead>\n<tbody>\n")
+for(i in seq_len(n_index_item)){
+  cat("<tr>\n")
+  cat("<td class=\"sr-item-name\">", sr_item_order[i], "</td>\n", sep = "")
+  cat("<td class=\"sr-item-type\">", item_type[i], "</td>\n", sep = "")
+  for(a in seq_len(n_group)){
+    diff_text <- "NA"
+    if(is.finite(diff_mat[i, a])){
+      diff_text <- sprintf("%.3f", diff_mat[i, a])
+      }
+    cat("<td class=\"sr-index-num\">", diff_text, "</td>\n", sep = "")
+    }
+  for(a in seq_len(n_group)){
+    disc_text <- "NA"
+    if(is.finite(disc_mat[i, a])){
+      disc_text <- sprintf("%.3f", disc_mat[i, a])
+      }
+    split_attr <- ""
+    if(a == 1){
+      split_attr <- " sr-index-split"
+      }
+    cat("<td class=\"sr-index-num", split_attr, "\">", disc_text, "</td>\n",
+        sep = "")
+    }
+  cat("</tr>\n")
+  }
+cat("</tbody>\n</table>\n</div>\n")
+```
+
+### B6-Q6-1 and B6-Q6-2
+
+Items `B6-Q6-1` and `B6-Q6-2` measure the same skill: the ability to interpret a joint frequency table to calculate marginal frequencies. However, children seem to be doing much better on `B6-Q6-1` than on `B6-Q6-2`.
+
+```{r, sr_b6_q6_explain, echo=FALSE, results="asis", fig.width=10, fig.height=5.4, out.width="70%", fig.align="center", code=readLines(here::here("src", "script-routines", "explain-b6-q6.R"))}
+```
+
+Across these two items, the most frequent responses correspond to the cell in each item containing the most bugs. This (incorrect) strategy leads to the correct answer on `B6-Q6-1` but not on `B6-Q6-2`. 
+
+The following tables show the joint frequency (count and rate) of each pair of responses observed across both items, followed by the conditional probability of observing each answer on `B6-Q6-2`, given the answer on `B6-Q6-1`.
+
+```{r, sr_b6_q6_joint, echo=FALSE, results="asis"}
+# Map each stored picture name to the choice text shown on the item screen.
+q61_file <- c("morning_evening_1" = "Morning rainy", "morning_evening_2" = "Evening rainy",
+              "morning_evening_3" = "Morning windy", "morning_evening_4" = "Evening windy")
+q62_file <- c("soil_weather_1" = "Rain brown", "soil_weather_2" = "Rain yellow",
+              "soil_weather_3" = "Wind brown", "soil_weather_4" = "Wind yellow")
+q61_key <- "Evening windy"
+q62_key <- "Rain yellow"
+
+# Keep one response per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+q61_hit <- afc_long[, "scir_item_num"] %in% "B6-Q6-1" & choice_file %in% names(q61_file)
+q62_hit <- afc_long[, "scir_item_num"] %in% "B6-Q6-2" & choice_file %in% names(q62_file)
+q61_choice <- stats::setNames(unname(q61_file[choice_file[q61_hit]]), afc_key[q61_hit])
+q62_choice <- stats::setNames(unname(q62_file[choice_file[q62_hit]]), afc_key[q62_hit])
+
+# Count sessions that answered both items.
+both_key <- intersect(names(q61_choice), names(q62_choice))
+n_both <- length(both_key)
+q61_both <- factor(q61_choice[both_key], levels = unname(q61_file))
+q62_both <- factor(q62_choice[both_key], levels = unname(q62_file))
+joint_count <- as.matrix(table(q61_both, q62_both))
+row_total <- rowSums(joint_count)
+col_total <- colSums(joint_count)
+mode_q61 <- names(row_total)[row_total == max(row_total)]
+mode_q62 <- names(col_total)[col_total == max(col_total)]
+
+# Build the joint table and the conditional table, marking the two target cells.
+joint_cell <- matrix("", nrow = nrow(joint_count), ncol = ncol(joint_count),
+                     dimnames = dimnames(joint_count))
+cond_cell <- joint_cell
+for(row_i in seq_len(nrow(joint_count))){
+    for(col_i in seq_len(ncol(joint_count))){
+        cell_n <- joint_count[row_i, col_i]
+        joint_rate <- sprintf("%.3f", cell_n / n_both)
+        joint_num <- paste0(sprintf("%3d", cell_n), " (", joint_rate, ")")
+        cond_num <- sprintf("%6s", paste0(sprintf("%.1f", 100 * cell_n / row_total[row_i]), "%"))
+        mark_text <- ""
+        row_name <- rownames(joint_count)[row_i]
+        col_name <- colnames(joint_count)[col_i]
+        if(row_name %in% q61_key && col_name %in% q62_key){
+           mark_text <- "\u2713"
+        }
+        if(row_name %in% mode_q61 && col_name %in% mode_q62){
+           mark_text <- "!!"
+        }
+      joint_cell[row_i, col_i] <- sprintf("%16s", paste0("   ", joint_num))
+      cond_cell[row_i, col_i] <- sprintf("%11s", paste0("   ", cond_num))
+      if(mark_text != ""){
+        joint_cell[row_i, col_i] <- sprintf("%16s",
+          paste0("  ", mark_text, " ", sub("^ +", "", joint_num)))
+        cond_cell[row_i, col_i] <- sprintf("%11s",
+          paste0("  ", mark_text, " ", sub("^ +", "", cond_num)))
+        }
+      }
+    }
+
+  row_rate <- sprintf("%.3f", row_total / n_both)
+  col_rate <- sprintf("%.3f", col_total / n_both)
+  joint_tab <- data.frame(" " = rownames(joint_cell), joint_cell,
+                          Total = sprintf("%16s", paste0("   ", sprintf("%3d", as.integer(row_total)),
+                                                        " (", row_rate, ")")),
+                          stringsAsFactors = FALSE, check.names = FALSE)
+  joint_tab <- rbind(joint_tab,
+                    c("Total", sprintf("%16s", paste0("   ", sprintf("%3d", as.integer(col_total)),
+                                                      " (", col_rate, ")")),
+                      sprintf("%16s", paste0("   ", sprintf("%3d", n_both), " (1.000)"))))
+  cond_row_total <- rep(sprintf("%11s", paste0("   ", "100.0%")), length(row_total))
+  cond_tab <- data.frame(" " = rownames(cond_cell), cond_cell,
+                        Total = cond_row_total,
+                        stringsAsFactors = FALSE, check.names = FALSE)
+  cond_tab <- rbind(cond_tab,
+                    c("Total", sprintf("%11s", paste0("   ", sprintf("%6s", paste0(sprintf("%.1f", 100 * col_total / n_both), "%")))),
+                      sprintf("%11s", paste0("   ", "100.0%"))))
+  rownames(joint_tab) <- NULL
+  rownames(cond_tab) <- NULL
+
+  # Mark the keyed choice on the row and column labels.
+  key_row <- joint_tab[, 1] %in% q61_key
+  joint_tab[key_row, 1] <- paste0("\u2713 ", joint_tab[key_row, 1])
+  cond_tab[key_row, 1] <- paste0("\u2713 ", cond_tab[key_row, 1])
+  key_col <- match(q62_key, names(joint_tab))
+  if(length(key_col) == 1 && !is.na(key_col)){
+    names(joint_tab)[key_col] <- paste0("\u2713 ", names(joint_tab)[key_col])
+    names(cond_tab)[key_col] <- paste0("\u2713 ", names(cond_tab)[key_col])
+    }
+
+  # Print a console table with wider gaps between columns.
+  print_joint_tab <- list(joint_tab, cond_tab)
+  print_title <- c("Joint choices", "Conditional Probability P(A|B)")
+  print_axis <- c("Rows: B6-Q6-1    Columns: B6-Q6-2",
+                  "Rows: B6-Q6-1 (B)    Columns: B6-Q6-2 (A)")
+  cat("<pre><code>## Sessions with both responses: ", n_both, "\n##\n", sep = "")
+  for(tab_i in seq_along(print_joint_tab)){
+    one_tab <- print_joint_tab[[tab_i]]
+    cat("## ", print_title[tab_i], "\n## ", print_axis[tab_i], "\n", sep = "")  
+    cat("##\n")
+    col_width <- nchar(names(one_tab))
+    for(col_i in seq_len(ncol(one_tab))){
+      col_width[col_i] <- max(col_width[col_i], nchar(as.character(one_tab[, col_i])))
+      }
+    header_piece <- character(ncol(one_tab))
+    for(col_i in seq_len(ncol(one_tab))){
+      header_piece[col_i] <- sprintf(paste0("%", col_width[col_i], "s"), names(one_tab)[col_i])
+      }
+    header_line <- paste(header_piece, collapse = " ")
+    cat("## ", header_line, "\n", sep = "")
+    for(row_i in seq_len(nrow(one_tab))){
+      row_piece <- character(ncol(one_tab))
+      for(col_i in seq_len(ncol(one_tab))){
+        row_piece[col_i] <- sprintf(paste0("%", col_width[col_i], "s"),
+                                    as.character(one_tab[row_i, col_i]))
+        }
+      row_line <- paste(row_piece, collapse = " ")
+      cat("## ", row_line, "\n", sep = "")
+      }
+    if(tab_i == 1){
+      cat("##\n")
+      }
+  }
+cat("</code></pre>\n")
+```
+
+These indicate that:
+
+- 62% of the children who answered `B6-Q6-1` correctly chose the cell-with-most-bugs answer on `B6-Q6-2` (and got it wrong)
+- On 14% of children who answered `B6-Q6-1` correctly, also got `B6-Q6-2` correct.
+
+As such, the correlation between accuracy on `B6-Q6-1` and `B6-Q6-2` is:
+
+```{r, sr_b6_q6_acc_cor, echo=TRUE}
+# Phi coefficient (Observed binary responses)
+round(cor(as.numeric(trajectory[, "B6-Q6-1"]), 
+          as.numeric(trajectory[, "B6-Q6-2"]), use = "complete.obs"), 3)
+```
+
+**Exploring a combined item**
+
+We could try to combine items `B6-Q6-1` and `B6-Q6-2` into a single item with a two-step response that is marked correct only when the correct response is selected on both. However, as shown below, the combined item would result in minimal accuracy rates.
+
+```{r, sr_b6_q6_combined, echo=FALSE}
+# Combine the two Block 6 scores into one item.
+score_q61 <- as.numeric(trajectory[, "B6-Q6-1"])
+score_q62 <- as.numeric(trajectory[, "B6-Q6-2"])
+score_combined <- rep(NA_real_, nrow(trajectory))
+both_scored <- is.finite(score_q61) & is.finite(score_q62)
+score_combined[both_scored] <- as.numeric(
+  score_q61[both_scored] == 1 & score_q62[both_scored] == 1)
+
+# Plot the proportion correct on each Block 6 item, split by grade.
+acc_scores <- list("B6-Q6-1" = score_q61,
+                   "B6-Q6-2" = score_q62,
+                   "B6-Q6-Combined" = score_combined)
+bar_span <- 0.72
+
+op <- par(mfrow = c(1, 3), oma = c(2.6, 2.8, 3.2, 0.4))
+for(panel_i in seq_along(acc_scores)){
+  item_name <- names(acc_scores)[panel_i]
+  item_score <- acc_scores[[panel_i]]
+  if(panel_i == 1){
+    par(mar = c(2.2, 3.0, 0.5, 0.3))
+    }else{
+    par(mar = c(2.2, 0.7, 0.5, 0.3))
+    }
+
+  plot(NA, xlim = c(0.4, n_bar + 0.6), ylim = c(0, 1.12),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  for(group_i in seq_len(n_bar)){
+    group_name <- bar_group[group_i]
+    if(group_name == "Everyone"){
+      in_group <- rep(TRUE, length(item_score))
+      }else{
+      in_group <- grade_label %in% group_name
+      }
+    scored_group <- in_group & is.finite(item_score)
+    n_scored <- sum(scored_group)
+    acc_prop <- 0
+    if(n_scored > 0){
+      acc_prop <- mean(item_score[scored_group] == 1)
+      }
+    bar_left <- group_i - bar_span / 2
+    bar_right <- group_i + bar_span / 2
+    rect(bar_left, 0, bar_right, acc_prop,
+      col = bar_fill[group_name], border = NA)
+    if(n_scored > 0){
+      text(group_i, acc_prop, sprintf("%.1f%%", 100 * acc_prop),
+        adj = c(0.5, -0.25), cex = 0.75, xpd = TRUE)
+      }
+    }
+  axis(1, at = seq_len(n_bar), labels = bar_group, las = 1, line = 0,
+    cex.axis = 0.85)
+  if(panel_i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0, cex.axis = 0.85)
+    }
+  mtext(item_name, side = 3, line = -1.4, cex = 1)
+  }
+mtext("Proportion correct", side = 2, outer = TRUE, line = 0.9)
+mtext("Grade", side = 1, outer = TRUE, line = 0.8)
+mtext("B6-Q6 accuracy by grade", side = 3, outer = TRUE, line = 1.5, adj = 0)
+par(op)
+```
+
+```{r, sr_b6_q6_discriminability, echo=FALSE, results="asis"}
+# Score the two items and the combined item.
+score_q61 <- as.numeric(trajectory[, "B6-Q6-1"])
+score_q62 <- as.numeric(trajectory[, "B6-Q6-2"])
+score_combined <- rep(NA_real_, nrow(trajectory))
+both_scored <- is.finite(score_q61) & is.finite(score_q62)
+score_combined[both_scored] <- as.numeric(
+  score_q61[both_scored] == 1 & score_q62[both_scored] == 1)
+disc_score <- list("B6-Q6-1" = score_q61,
+                   "B6-Q6-2" = score_q62,
+                   "B6-Q6-Combined" = score_combined)
+disc_drop <- list("B6-Q6-1" = "B6-Q6-1",
+                  "B6-Q6-2" = "B6-Q6-2",
+                  "B6-Q6-Combined" = c("B6-Q6-1", "B6-Q6-2"))
+disc_sets <- list("All items" = sr_item_order)
+group_name <- c("Total", observed_grades)
+group_label <- c("Total", unname(grade_title[observed_grades]))
+n_group <- length(group_name)
+n_disc_item <- length(disc_score)
+
+# Fill Difficulty and Discriminability for each item and group.
+for(e in seq_along(disc_sets)){
+  set_name <- names(disc_sets)[e]
+  set_items <- disc_sets[[set_name]]
+  diff_mat <- matrix(NA_real_, nrow = n_disc_item, ncol = n_group)
+  disc_mat <- matrix(NA_real_, nrow = n_disc_item, ncol = n_group)
+  diff_n_total <- rep(NA_integer_, n_disc_item)
+  disc_n_complete <- rep(NA_integer_, n_disc_item)
+  rownames(diff_mat) <- names(disc_score)
+  rownames(disc_mat) <- names(disc_score)
+  for(a in seq_len(n_group)){
+    in_group <- rep(TRUE, nrow(trajectory))
+    if(!(group_name[a] %in% "Total")){
+      in_group <- grade_label %in% group_name[a]
+      }
+    for(i in seq_len(n_disc_item)){
+      item_name <- names(disc_score)[i]
+      item_score <- disc_score[[item_name]][in_group]
+      rest_items <- setdiff(set_items, disc_drop[[item_name]])
+      rest_mat <- as.matrix(trajectory[in_group, rest_items, drop = FALSE])
+      mode(rest_mat) <- "numeric"
+      diff_keep <- is.finite(item_score)
+      keep_session <- complete.cases(rest_mat) & is.finite(item_score)
+      rest_score <- rowSums(rest_mat)
+      if(sum(diff_keep) > 0){
+        diff_mat[i, a] <- mean(item_score[diff_keep])
+        }
+      if(sum(keep_session) >= 2){
+        item_keep <- item_score[keep_session]
+        rest_keep <- rest_score[keep_session]
+        if(is.finite(sd(item_keep)) && is.finite(sd(rest_keep)) &&
+           sd(item_keep) > 0 && sd(rest_keep) > 0){
+          disc_mat[i, a] <- cor(item_keep, rest_keep)
+          }
+        }
+      if(group_name[a] %in% "Total"){
+        diff_n_total[i] <- sum(diff_keep)
+        disc_n_complete[i] <- sum(keep_session)
+        }
+      }
+    }
+
+  # Print a table with a merged title over each index.
+  cat("<p class=\"sr-index-set\">Discriminability and Difficulty</p>\n")
+  cat("<div class=\"sr-index-wrap\">\n")
+  cat("<table class=\"sr-index-table\">\n")
+  cat("<thead>\n<tr>\n")
+  cat("<th rowspan=\"2\">Item</th>\n")
+  cat("<th colspan=\"", n_group + 1, "\">Difficulty</th>\n", sep = "")
+  cat("<th colspan=\"", n_group + 1,
+      "\" class=\"sr-index-split\">Discriminability</th>\n", sep = "")
+  cat("</tr>\n<tr>\n")
+  cat("<th>N total</th>\n")
+  for(a in seq_len(n_group)){
+    cat("<th>", group_label[a], "</th>\n", sep = "")
+    }
+  cat("<th class=\"sr-index-split\">N complete</th>\n")
+  for(a in seq_len(n_group)){
+    cat("<th>", group_label[a], "</th>\n", sep = "")
+    }
+  cat("</tr>\n</thead>\n<tbody>\n")
+  for(i in seq_len(n_disc_item)){
+    cat("<tr>\n")
+    cat("<td class=\"sr-item-name\">", names(disc_score)[i], "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", diff_n_total[i], "</td>\n", sep = "")
+    for(a in seq_len(n_group)){
+      diff_text <- "NA"
+      if(is.finite(diff_mat[i, a])){
+        diff_text <- sprintf("%.3f", diff_mat[i, a])
+        }
+      cat("<td class=\"sr-index-num\">", diff_text, "</td>\n", sep = "")
+      }
+    cat("<td class=\"sr-index-num sr-index-split\">", disc_n_complete[i],
+        "</td>\n", sep = "")
+    for(a in seq_len(n_group)){
+      disc_text <- "NA"
+      if(is.finite(disc_mat[i, a])){
+        disc_text <- sprintf("%.3f", disc_mat[i, a])
+        }
+      cat("<td class=\"sr-index-num\">", disc_text, "</td>\n", sep = "")
+      }
+    cat("</tr>\n")
+    }
+  cat("</tbody>\n</table>\n</div>\n")
+  }
+```
+
+The next figure shows the proportion of kids with each "rest score" (i.e., total test score minus the item or items shown on that panel) that chose each possible answer choice, considering only sessions where all 22 items were scored.
+
+In each panel, the green line shows the correct choice, the line with the red markers indicates the most common choice (i.e., the one that corresponds to the cell-with-most-bugs strategy), and the whiskers show the 95% binomial confidence intervals. The histograms below show the number of sessions with each rest score.
+
+```{r, sr_b6_q6_choice_by_score, fig.width=15, fig.height=8.6, echo=FALSE}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Map each stored picture name to the choice text shown on the item screen.
+q61_file <- c("morning_evening_1" = "Morning rainy",
+              "morning_evening_2" = "Evening rainy",
+              "morning_evening_3" = "Morning windy",
+              "morning_evening_4" = "Evening windy")
+q62_file <- c("soil_weather_1" = "Rain brown",
+              "soil_weather_2" = "Rain yellow",
+              "soil_weather_3" = "Wind brown",
+              "soil_weather_4" = "Wind yellow")
+choice_item <- c("B6-Q6-1", "B6-Q6-2")
+choice_map <- list("B6-Q6-1" = q61_file, "B6-Q6-2" = q62_file)
+choice_key <- c("B6-Q6-1" = "Evening windy", "B6-Q6-2" = "Rain yellow")
+choice_strategy <- c("B6-Q6-1" = "Evening windy", "B6-Q6-2" = "Wind brown")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+point_strategy <- "#D62728"
+panel_name <- c("B6-Q6-1", "B6-Q6-Combined", "B6-Q6-2")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+      one_item <- choice_item[i]
+      one_map <- choice_map[[one_item]]
+      item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+      item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+      session_choice[[one_item]] <- unname(item_choice[session_key])
+    }
+score_q61 <- score_mat[, "B6-Q6-1"]
+score_q62 <- score_mat[, "B6-Q6-2"]
+score_combined <- as.numeric(score_q61 == 1 & score_q62 == 1)
+rest_score <- list("B6-Q6-1" = total_score - score_q61,
+                   "B6-Q6-Combined" = total_score - score_q61 - score_q62,
+                   "B6-Q6-2" = total_score - score_q62)
+rest_max <- c("B6-Q6-1" = length(sr_item_order) - 1,
+              "B6-Q6-Combined" = length(sr_item_order) - 2,
+              "B6-Q6-2" = length(sr_item_order) - 1)
+
+op <- par(oma = c(0.4, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  panel_max <- unname(rest_max[one_panel])
+  par(mar = c(6.6, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(4, panel_max), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  if(one_panel %in% "B6-Q6-Combined"){
+    score_level <- sort(unique(panel_rest[complete_session & panel_rest >= 4]))
+    choice_prop <- rep(NA_real_, length(score_level))
+    ci_low <- rep(NA_real_, length(score_level))
+    ci_high <- rep(NA_real_, length(score_level))
+    for(e in seq_along(score_level)){
+      in_score <- complete_session & panel_rest %in% score_level[e]
+      n_score <- sum(in_score)
+      n_choice <- sum(score_combined[in_score] == 1)
+      choice_prop[e] <- n_choice / n_score
+      ci_pair <- binom.test(n_choice, n_score)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    for(e in seq_along(score_level)){
+        if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+            segments(score_level[e], ci_low[e], score_level[e], ci_high[e],
+              col = line_other, lwd = 1)
+          }
+      }
+    lines(score_level, choice_prop, col = line_other, lwd = 2.6)
+    legend("bottom", inset = c(0, -0.38), legend = "\u2713 Both correct",
+      col = line_other, lwd = 2.6, lty = 1, pch = NA, bty = "n",
+      cex = 0.72, xpd = NA)
+    }else{
+    one_map <- choice_map[[one_panel]]
+    score_level <- sort(unique(panel_rest[complete_session & panel_rest >= 4]))
+    score_n <- rep(0L, length(score_level))
+    for(e in seq_along(score_level)){
+      score_n[e] <- sum(complete_session & panel_rest %in% score_level[e])
+      }
+    max_n <- max(score_n, 1)
+    point_cex <- 0.45 + 1.35 * sqrt(score_n / max_n)
+    legend_label <- unname(one_map)
+    legend_col <- rep(line_other, length(one_map))
+    legend_pt_col <- rep(NA_character_, length(one_map))
+    legend_pch <- rep(NA_integer_, length(one_map))
+    legend_lwd <- rep(1.6, length(one_map))
+    for(a in seq_along(one_map)){
+      choice_name <- unname(one_map[a])
+      choice_prop <- rep(NA_real_, length(score_level))
+      ci_low <- rep(NA_real_, length(score_level))
+      ci_high <- rep(NA_real_, length(score_level))
+      for(e in seq_along(score_level)){
+        in_score <- complete_session & panel_rest %in% score_level[e]
+        n_score <- sum(in_score)
+        n_choice <- sum(session_choice[[one_panel]][in_score] %in% choice_name)
+        choice_prop[e] <- n_choice / n_score
+        ci_pair <- binom.test(n_choice, n_score)$conf.int
+        ci_low[e] <- ci_pair[1]
+        ci_high[e] <- ci_pair[2]
+        }
+      line_col <- line_other
+      line_lwd <- 1.6
+      if(choice_name %in% choice_key[one_panel]){
+        line_col <- line_key
+        line_lwd <- 2.6
+        legend_label[a] <- paste0("\u2713 ", choice_name)
+        legend_lwd[a] <- 2.6
+        }
+      legend_col[a] <- line_col
+      for(e in seq_along(score_level)){
+        if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+          segments(score_level[e], ci_low[e], score_level[e], ci_high[e],
+            col = line_col, lwd = 1)
+          }
+        }
+      lines(score_level, choice_prop, col = line_col, lwd = line_lwd)
+      if(choice_name %in% choice_strategy[one_panel]){
+        legend_pt_col[a] <- point_strategy
+        legend_pch[a] <- 18
+        points(score_level, choice_prop, col = point_strategy, pch = 18,
+          cex = point_cex * 2.2)
+        }
+      }
+    legend("bottom", inset = c(0, -0.38), legend = legend_label, col = legend_col,
+      lwd = legend_lwd, lty = 1, pch = NA, horiz = FALSE,
+      ncol = 2, bty = "n", cex = 0.68, xpd = NA)
+    legend("bottom", inset = c(0, -0.38), legend = legend_label, col = legend_pt_col,
+      lwd = NA, lty = NA, pch = legend_pch, pt.cex = 1.45, horiz = FALSE,
+      ncol = 2, bty = "n", cex = 0.68, text.col = NA, xpd = NA)
+    }
+  axis(1, at = seq(4, panel_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+        axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+        legend(7, 0.9, col = c(line_key, line_other, point_strategy),
+          legend = c("Correct answer", "Distractors", "Most-bugs-in-cell answer"),          
+          lwd = c(2.6, 1.6, NA), lty = c(1, 1, NA), pch = c(NA, NA, 18),
+          pt.cex = 1.45, bty = "n", cex = 1, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+# Histogram of the rest score used on each panel.
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  panel_max <- unname(rest_max[one_panel])
+  score_break <- seq(-0.5, panel_max + 0.5, by = 1)
+  score_hist <- hist(panel_rest[complete_session], breaks = score_break, plot = FALSE)
+  hist_keep <- score_hist$mids >= 4
+  par(mar = c(4.2, 3.4, 1.2, 0.8))
+  plot(NA, xlim = c(4, panel_max), ylim = c(0, max(score_hist$counts[hist_keep], 1)),
+    axes = FALSE, ann = FALSE)
+  rect(score_break[-length(score_break)], 0, score_break[-1], score_hist$counts,
+    col = "#4C78A8", border = "black")
+  axis(1, at = seq(4, panel_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+    axis(2, las = 1, line = 0)
+    }
+  mtext("Rest score", side = 1, line = 2.4)
+  if(i == 1){
+    mtext("Sessions", side = 2, line = 2.4)
+    }
+  }
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B6-Q6 choices by rest score, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+```
+
+Because we have fewer children with extreme rest scores, we group rest scores into quintiles to get more precise estimates of the proportion correct for each choice.
+
+```{r, sr_b6_q6_choice_by_quintile, fig.width=15, fig.height=8.6, echo=FALSE, results="asis"}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Map each stored picture name to the choice text shown on the item screen.
+q61_file <- c("morning_evening_1" = "Morning rainy",
+              "morning_evening_2" = "Evening rainy",
+              "morning_evening_3" = "Morning windy",
+              "morning_evening_4" = "Evening windy")
+q62_file <- c("soil_weather_1" = "Rain brown",
+              "soil_weather_2" = "Rain yellow",
+              "soil_weather_3" = "Wind brown",
+              "soil_weather_4" = "Wind yellow")
+choice_item <- c("B6-Q6-1", "B6-Q6-2")
+choice_map <- list("B6-Q6-1" = q61_file, "B6-Q6-2" = q62_file)
+choice_key <- c("B6-Q6-1" = "Evening windy", "B6-Q6-2" = "Rain yellow")
+choice_strategy <- c("B6-Q6-1" = "Evening windy", "B6-Q6-2" = "Wind brown")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+point_strategy <- "#D62728"
+panel_name <- c("B6-Q6-1", "B6-Q6-Combined", "B6-Q6-2")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice[[one_item]] <- unname(item_choice[session_key])
+  }
+score_combined <- as.numeric(score_mat[, "B6-Q6-1"] == 1 & score_mat[, "B6-Q6-2"] == 1)
+
+# Form quintiles from the rest score used on each panel.
+rest_score <- list("B6-Q6-1" = total_score - score_mat[, "B6-Q6-1"],
+                   "B6-Q6-Combined" = total_score - score_mat[, "B6-Q6-1"] - score_mat[, "B6-Q6-2"],
+                   "B6-Q6-2" = total_score - score_mat[, "B6-Q6-2"])
+panel_quintile <- list()
+quintile_label <- paste0("Q", 1:5)
+quintile_n_tab <- matrix(NA_integer_, nrow = 5, ncol = length(panel_name))
+quintile_low_tab <- matrix(NA_real_, nrow = 5, ncol = length(panel_name))
+quintile_high_tab <- matrix(NA_real_, nrow = 5, ncol = length(panel_name))
+colnames(quintile_n_tab) <- panel_name
+colnames(quintile_low_tab) <- panel_name
+colnames(quintile_high_tab) <- panel_name
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  quintile_id <- rep(NA_integer_, length(panel_rest))
+  complete_score <- panel_rest[complete_session]
+  score_cut <- quantile(complete_score, probs = seq(0, 1, by = 0.2), names = FALSE)
+  if(length(unique(score_cut)) == 6){
+    score_cut[1] <- score_cut[1] - 0.01
+    quintile_id[complete_session] <- as.integer(cut(complete_score, breaks = score_cut,
+      include.lowest = TRUE, labels = FALSE))
+    }else{
+    rank_score <- rank(complete_score, ties.method = "first")
+    quintile_id[complete_session] <- as.integer(ceiling(rank_score / length(complete_score) * 5))
+    quintile_id[quintile_id > 5] <- 5L
+    }
+  panel_quintile[[one_panel]] <- quintile_id
+  for(e in 1:5){
+    in_quintile <- complete_session & quintile_id %in% e
+    quintile_n_tab[e, i] <- sum(in_quintile)
+    quintile_low_tab[e, i] <- min(panel_rest[in_quintile])
+    quintile_high_tab[e, i] <- max(panel_rest[in_quintile])
+    }
+  }
+
+op <- par(oma = c(0.6, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  quintile_id <- panel_quintile[[one_panel]]
+  par(mar = c(7.2, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(0.6, 5.4), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  if(one_panel %in% "B6-Q6-Combined"){
+    choice_prop <- rep(NA_real_, 5)
+    ci_low <- rep(NA_real_, 5)
+    ci_high <- rep(NA_real_, 5)
+    for(e in 1:5){
+      in_quintile <- complete_session & quintile_id %in% e
+      n_quintile <- sum(in_quintile)
+      n_choice <- sum(score_combined[in_quintile] == 1)
+      choice_prop[e] <- n_choice / n_quintile
+      ci_pair <- binom.test(n_choice, n_quintile)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    for(e in 1:5){
+      if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+        segments(e, ci_low[e], e, ci_high[e], col = line_other, lwd = 1)
+        }
+      }
+    lines(1:5, choice_prop, col = line_other, lwd = 2.6)
+    legend("bottom", inset = c(0, -0.40), legend = "\u2713 Both correct",
+      col = line_other, lwd = 2.6, lty = 1, pch = NA, bty = "n",
+      cex = 0.72, xpd = NA)
+    }else{
+    one_map <- choice_map[[one_panel]]
+    quintile_n <- rep(0L, 5)
+    for(e in 1:5){
+      quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+      }
+    max_n <- max(quintile_n)
+    point_cex <- 0.55 + 1.25 * sqrt(quintile_n / max_n)
+    legend_label <- unname(one_map)
+    legend_col <- rep(line_other, length(one_map))
+    legend_pt_col <- rep(NA_character_, length(one_map))
+    legend_pch <- rep(NA_integer_, length(one_map))
+    legend_lwd <- rep(1.6, length(one_map))
+    for(a in seq_along(one_map)){
+      choice_name <- unname(one_map[a])
+      choice_prop <- rep(NA_real_, 5)
+      ci_low <- rep(NA_real_, 5)
+      ci_high <- rep(NA_real_, 5)
+      for(e in 1:5){
+        in_quintile <- complete_session & quintile_id %in% e
+        n_quintile <- sum(in_quintile)
+        n_choice <- sum(session_choice[[one_panel]][in_quintile] %in% choice_name)
+        choice_prop[e] <- n_choice / n_quintile
+        ci_pair <- binom.test(n_choice, n_quintile)$conf.int
+        ci_low[e] <- ci_pair[1]
+        ci_high[e] <- ci_pair[2]
+        }
+      line_col <- line_other
+      line_lwd <- 1.6
+      if(choice_name %in% choice_key[one_panel]){
+        line_col <- line_key
+        line_lwd <- 2.6
+        legend_label[a] <- paste0("\u2713 ", choice_name)
+        legend_lwd[a] <- 2.6
+        }
+      legend_col[a] <- line_col
+      for(e in 1:5){
+        if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+          segments(e, ci_low[e], e, ci_high[e], col = line_col, lwd = 1)
+          }
+        }
+      lines(1:5, choice_prop, col = line_col, lwd = line_lwd)
+      if(choice_name %in% choice_strategy[one_panel]){
+        legend_pt_col[a] <- point_strategy
+        legend_pch[a] <- 18
+        points(1:5, choice_prop, col = point_strategy, pch = 18,
+          cex = point_cex * 2.2)
+        }
+      }
+    legend("bottom", inset = c(0, -0.40), legend = legend_label, col = legend_col,
+      lwd = legend_lwd, lty = 1, pch = NA, horiz = FALSE,
+      ncol = 2, bty = "n", cex = 0.68, xpd = NA)
+    legend("bottom", inset = c(0, -0.40), legend = legend_label, col = legend_pt_col,
+      lwd = NA, lty = NA, pch = legend_pch, pt.cex = 1.45, horiz = FALSE,
+      ncol = 2, bty = "n", cex = 0.68, text.col = NA, xpd = NA)
+    }
+  axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+  if(i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+    legend(1.8, 0.9, col = c(line_key, line_other, point_strategy),
+           legend = c("Correct answer", "Distractors", "Most-bugs-in-cell answer"),      
+           lwd = c(2.6, 1.6, NA), lty = c(1, 1, NA), pch = c(NA, NA, 18),
+           pt.cex = 1.45, bty = "n", cex = 1, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+quintile_id <- panel_quintile[["B6-Q6-Combined"]]
+quintile_n <- rep(0L, 5)
+for(e in 1:5){
+  quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+  }
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0.6, 5.4), ylim = c(0, max(quintile_n)),
+  axes = FALSE, ann = FALSE)
+rect(1:5 - 0.35, 0, 1:5 + 0.35, quintile_n,
+  col = "#4C78A8", border = "black")
+axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Rest-score quintile", side = 1, line = 2.4)
+mtext("Sessions", side = 2, line = 2.4)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B6-Q6 choices by rest-score quintile, sessions with all 22 items (N = ",
+             n_complete, ")"), side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+
+# Print one quintile table, with a merged title over each panel.
+n_panel <- length(panel_name)
+cat("<div class=\"sr-index-wrap\">\n")
+cat("<table class=\"sr-index-table sr-quintile-table\">\n")
+cat("<thead>\n<tr>\n")
+cat("<th rowspan=\"2\">Quintile</th>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th colspan=\"3\"", split_attr, ">", panel_name[i], "</th>\n", sep = "")
+  }
+cat("</tr>\n<tr>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th", split_attr, ">N</th>\n", sep = "")
+  cat("<th>Low</th>\n")
+  cat("<th>High</th>\n")
+  }
+cat("</tr>\n</thead>\n<tbody>\n")
+for(e in 1:5){
+  cat("<tr>\n")
+  cat("<td class=\"sr-item-name\">", quintile_label[e], "</td>\n", sep = "")
+  for(i in seq_len(n_panel)){
+    split_attr <- ""
+    if(i > 1){
+      split_attr <- " sr-index-split"
+      }
+    cat("<td class=\"sr-index-num", split_attr, "\">", quintile_n_tab[e, i],
+        "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_low_tab[e, i], "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_high_tab[e, i], "</td>\n", sep = "")
+    }
+  cat("</tr>\n")
+  }
+cat("</tbody>\n</table>\n</div>\n")
+```
+
+Overall, these results show that:
+- Children with higher rest scores choose the correct answer on item `B6-Q6-1` more often.
+- Children with higher rest scores **are not** more likely to choose the correct answer on item `B6-Q6-2`.
+- On both items, the answer that gets favored as the rest score increases is the one that corresponds to the cell with the most bugs, suggesting a joint strategy.
+
+We complement these empirical results with a multinomial logistic regression with the centered total test score as a predictor of the answer choice (and the correct choice as the reference category). 
+
+Below we show the regression results for each item across two tables: The intercept table shows the estimated log-odds at the mean total score, the predicted probability of each choice at the mean total score, and the p-value. The centered total-score table shows the estimated change in log-odds per one-point increase, the predicted probability of each choice when the total score is one point above that mean, and the p-value. 
+
+```{r, sr_b6_q6_choice_multinom, echo=FALSE}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+
+# Map each stored picture name to the choice text shown on the item screen.
+q61_file <- c("morning_evening_1" = "Morning rainy",
+              "morning_evening_2" = "Evening rainy",
+              "morning_evening_3" = "Morning windy",
+              "morning_evening_4" = "Evening windy")
+q62_file <- c("soil_weather_1" = "Rain brown",
+              "soil_weather_2" = "Rain yellow",
+              "soil_weather_3" = "Wind brown",
+              "soil_weather_4" = "Wind yellow")
+choice_item <- c("B6-Q6-1", "B6-Q6-2")
+choice_map <- list("B6-Q6-1" = q61_file, "B6-Q6-2" = q62_file)
+choice_key <- c("B6-Q6-1" = "Evening windy", "B6-Q6-2" = "Rain yellow")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice <- unname(item_choice[session_key])
+  choice_level <- c(choice_key[one_item], setdiff(unname(one_map), choice_key[one_item]))
+  choice_factor <- factor(session_choice[complete_session], levels = choice_level)
+  score_mean <- mean(total_score[complete_session])
+  score_predictor <- total_score[complete_session] - score_mean
+  fit_model <- nnet::multinom(choice_factor ~ score_predictor, trace = FALSE)
+  fit_coef <- coef(fit_model)
+  fit_se <- summary(fit_model)$standard.errors
+  cat(one_item, "\n", sep = "")
+  cat("Reference choice: ", choice_level[1], "\n", sep = "")
+  cat("N = ", sum(complete_session), "; Mean total score: ",
+      round(score_mean, 3), "\n\n", sep = "")
+  # Predicted probabilities from the intercepts and the score coefficients.
+  intercept_value <- rep(0, length(choice_level))
+  names(intercept_value) <- choice_level
+  score_coef <- rep(0, length(choice_level))
+  names(score_coef) <- choice_level
+  intercept_p <- rep(NA_real_, length(choice_level))
+  names(intercept_p) <- choice_level
+  score_p <- rep(NA_real_, length(choice_level))
+  names(score_p) <- choice_level
+  for(a in seq_len(nrow(fit_coef))){
+    choice_name <- rownames(fit_coef)[a]
+    intercept_value[choice_name] <- fit_coef[a, "(Intercept)"]
+    score_coef[choice_name] <- fit_coef[a, "score_predictor"]
+    intercept_z <- fit_coef[a, "(Intercept)"] / fit_se[a, "(Intercept)"]
+    score_z <- fit_coef[a, "score_predictor"] / fit_se[a, "score_predictor"]
+    intercept_p[choice_name] <- 2 * stats::pnorm(-abs(intercept_z))
+    score_p[choice_name] <- 2 * stats::pnorm(-abs(score_z))
+    }
+  exp_mean <- exp(intercept_value)
+  prob_mean <- exp_mean / sum(exp_mean)
+  exp_plus <- exp(intercept_value + score_coef)
+  prob_plus <- exp_plus / sum(exp_plus)
+  choice_label <- choice_level
+  choice_label[choice_level %in% choice_key[one_item]] <- paste0("\u2713 ",
+    choice_level[choice_level %in% choice_key[one_item]])
+  if(one_item %in% "B6-Q6-1"){
+    choice_label[choice_level %in% "Evening windy"] <- paste0("\u2713 ! ",
+      choice_level[choice_level %in% "Evening windy"])
+    }
+  if(one_item %in% "B6-Q6-2"){
+    choice_label[choice_level %in% "Wind brown"] <- paste0("!! ",
+      choice_level[choice_level %in% "Wind brown"])
+    }
+  intercept_p_text <- rep(NA_character_, length(choice_level))
+  score_p_text <- rep(NA_character_, length(choice_level))
+  for(a in seq_along(choice_level)){
+    if(is.finite(intercept_p[a]) && intercept_p[a] < 0.001){
+      intercept_p_text[a] <- "<0.001"
+      }
+    if(is.finite(intercept_p[a]) && intercept_p[a] >= 0.001){
+      intercept_p_text[a] <- sprintf("%.3f", intercept_p[a])
+      }
+    if(is.finite(score_p[a]) && score_p[a] < 0.001){
+      score_p_text[a] <- "<0.001"
+      }
+    if(is.finite(score_p[a]) && score_p[a] >= 0.001){
+      score_p_text[a] <- sprintf("%.3f", score_p[a])
+      }
+    }
+  intercept_tab <- data.frame(Choice = choice_label,
+                              Estimate = round(as.numeric(intercept_value), 3),
+                              Probability = round(as.numeric(prob_mean), 3),
+                              p = intercept_p_text,
+                              stringsAsFactors = FALSE)
+  score_tab <- data.frame(Choice = choice_label,
+                          Estimate = round(as.numeric(score_coef), 3),
+                          Probability = round(as.numeric(prob_plus), 3),
+                          p = score_p_text,
+                          stringsAsFactors = FALSE)
+  cat("Intercept parameters:\n")
+  cat("-> Estimated log-odds at mean score\n")
+  cat("-> Implied probability of choice at mean score\n")
+  print(intercept_tab, row.names = FALSE)
+  cat("\nCentered total score parameters:\n")
+  cat("-> Estimated change in log-odds per one-point increase\n")
+  cat("-> Implied probability of choice at one point above the mean score\n")
+  print(score_tab, row.names = FALSE)
+  if(i < length(choice_item)){
+    cat("\n")
+    }
+  }
+```
+
+
+### B6-Q4-3 and B6-Q5
+
+Items `B6-Q4-3` and `B6-Q5` require children to read and combine information from two charts: one describing seed types and one describing sugar water. However, children appear to be doing well on only the first of these two items.
+```{r, sr_b6_q4_q5_explain, echo=FALSE, results="asis", fig.width=10, fig.height=5.4, out.width="70%", fig.align="center", code=readLines(here::here("src", "script-routines", "explain-b6-q4-q5.R"))}
+```
+
+Unlike before:
+
+- 
+- There is no clear indication of a joint strategy explaining the joint choices observed across the two items (see the tables below below).
+
+```{r, sr_b6_q4_q5_joint, echo=FALSE, results="asis"}
+# Map each stored picture name to the choice text shown on the item screen.
+q43_file <- c("sugar_seed_1" = "White 4-sugar", "sugar_seed_2" = "Red 2-sugar",
+              "sugar_seed_3" = "Red 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+q5_file <- c("sugar_seed_3" = "Red 4-sugar", "sugar_seed_5" = "White 0-sugar",
+             "sugar_seed_1" = "White 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+q43_key <- "Red 4-sugar"
+q5_key <- "White 0-sugar"
+
+# Keep one response per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+q43_hit <- afc_long[, "scir_item_num"] %in% "B6-Q4-3" & choice_file %in% names(q43_file)
+q5_hit <- afc_long[, "scir_item_num"] %in% "B6-Q5" & choice_file %in% names(q5_file)
+q43_choice <- stats::setNames(unname(q43_file[choice_file[q43_hit]]), afc_key[q43_hit])
+q5_choice <- stats::setNames(unname(q5_file[choice_file[q5_hit]]), afc_key[q5_hit])
+
+# Count sessions that answered both items.
+both_key <- intersect(names(q43_choice), names(q5_choice))
+n_both <- length(both_key)
+q43_both <- factor(q43_choice[both_key], levels = unname(q43_file))
+q5_both <- factor(q5_choice[both_key], levels = unname(q5_file))
+joint_count <- as.matrix(table(q43_both, q5_both))
+row_total <- rowSums(joint_count)
+col_total <- colSums(joint_count)
+mode_q43 <- names(row_total)[row_total == max(row_total)]
+mode_q5 <- names(col_total)[col_total == max(col_total)]
+
+# Build the joint table and the conditional table, marking the two target cells.
+joint_cell <- matrix("", nrow = nrow(joint_count), ncol = ncol(joint_count),
+                     dimnames = dimnames(joint_count))
+cond_cell <- joint_cell
+for(row_i in seq_len(nrow(joint_count))){
+  for(col_i in seq_len(ncol(joint_count))){
+    cell_n <- joint_count[row_i, col_i]
+    joint_rate <- sprintf("%.3f", cell_n / n_both)
+    joint_num <- paste0(sprintf("%3d", cell_n), " (", joint_rate, ")")
+    cond_num <- sprintf("%6s", paste0(sprintf("%.1f", 100 * cell_n / row_total[row_i]), "%"))
+    mark_text <- ""
+    row_name <- rownames(joint_count)[row_i]
+    col_name <- colnames(joint_count)[col_i]
+    if(row_name %in% q43_key && col_name %in% q5_key){
+      mark_text <- "\u2713"
+      }
+    if(row_name %in% mode_q43 && col_name %in% mode_q5){
+      mark_text <- "!!"
+      }
+    joint_cell[row_i, col_i] <- joint_num
+    cond_cell[row_i, col_i] <- sub("^ +", "", cond_num)
+    if(mark_text != ""){
+      joint_cell[row_i, col_i] <- paste0(mark_text, " ", sub("^ +", "", joint_num))
+      cond_cell[row_i, col_i] <- paste0(mark_text, " ", sub("^ +", "", cond_num))
+      }
+    }
+  }
+
+row_rate <- sprintf("%.3f", row_total / n_both)
+col_rate <- sprintf("%.3f", col_total / n_both)
+joint_tab <- data.frame(" " = rownames(joint_cell), joint_cell,
+                        Total = paste0(sprintf("%3d", as.integer(row_total)),
+                                       " (", row_rate, ")"),
+                        stringsAsFactors = FALSE, check.names = FALSE)
+joint_tab <- rbind(joint_tab,
+                   c("Total", paste0(sprintf("%3d", as.integer(col_total)),
+                                     " (", col_rate, ")"),
+                     paste0(sprintf("%3d", n_both), " (1.000)")))
+cond_row_total <- rep("100.0%", length(row_total))
+cond_tab <- data.frame(" " = rownames(cond_cell), cond_cell,
+                       Total = cond_row_total,
+                       stringsAsFactors = FALSE, check.names = FALSE)
+cond_tab <- rbind(cond_tab,
+                  c("Total", paste0(sprintf("%.1f", 100 * col_total / n_both), "%"),
+                    "100.0%"))
+rownames(joint_tab) <- NULL
+rownames(cond_tab) <- NULL
+
+# Mark the keyed choice on the row and column labels.
+key_row <- joint_tab[, 1] %in% q43_key
+joint_tab[key_row, 1] <- paste0("\u2713 ", joint_tab[key_row, 1])
+cond_tab[key_row, 1] <- paste0("\u2713 ", cond_tab[key_row, 1])
+key_col <- match(q5_key, names(joint_tab))
+if(length(key_col) == 1 && !is.na(key_col)){
+  names(joint_tab)[key_col] <- paste0("\u2713 ", names(joint_tab)[key_col])
+  names(cond_tab)[key_col] <- paste0("\u2713 ", names(cond_tab)[key_col])
+  }
+
+# Print a console table with one space between columns.
+print_joint_tab <- list(joint_tab, cond_tab)
+print_title <- c("Joint choices", "Conditional Probability P(A|B)")
+print_axis <- c("Rows: B6-Q4-3    Columns: B6-Q5",
+                "Rows: B6-Q4-3 (B)    Columns: B6-Q5 (A)")
+cat("<pre><code>## Sessions with both responses: ", n_both, "\n##\n", sep = "")
+for(tab_i in seq_along(print_joint_tab)){
+  one_tab <- print_joint_tab[[tab_i]]
+  cat("## ", print_title[tab_i], "\n## ", print_axis[tab_i], "\n", sep = "")
+  if(tab_i == 1){
+    cat("## Each cell is Count (Rate)\n")
+    }
+  cat("##\n")
+  col_width <- nchar(names(one_tab))
+  for(col_i in seq_len(ncol(one_tab))){
+    col_width[col_i] <- max(col_width[col_i], nchar(as.character(one_tab[, col_i])))
+    }
+  header_piece <- character(ncol(one_tab))
+  for(col_i in seq_len(ncol(one_tab))){
+    header_piece[col_i] <- sprintf(paste0("%", col_width[col_i], "s"), names(one_tab)[col_i])
+    }
+  header_line <- paste(header_piece, collapse = " ")
+  cat("## ", header_line, "\n", sep = "")
+  for(row_i in seq_len(nrow(one_tab))){
+    row_piece <- character(ncol(one_tab))
+    for(col_i in seq_len(ncol(one_tab))){
+      row_piece[col_i] <- sprintf(paste0("%", col_width[col_i], "s"),
+                                  as.character(one_tab[row_i, col_i]))
+      }
+    row_line <- paste(row_piece, collapse = " ")
+    cat("## ", row_line, "\n", sep = "")
+    }
+  if(tab_i == 1){
+    cat("##\n")
+    }
+  }
+cat("</code></pre>\n")
+```
+
+The correlation between accuracy on `B6-Q4-3` and `B6-Q5`, for sessions scored on both items, is:
+
+```{r, sr_b6_q4_q5_acc_cor, echo=TRUE}
+round(cor(as.numeric(trajectory[, "B6-Q4-3"]), as.numeric(trajectory[, "B6-Q5"]), use = "complete.obs"), 3)
+```
+
+We could try to combine items `B6-Q4-3` and `B6-Q5` into a single item, treating them as part of a two-step item that is only marked correct when children select the correct response on both items.
+
+```{r, sr_b6_q4_q5_combined, echo=FALSE}
+# Combine the two Block 6 scores into one item.
+score_q43 <- as.numeric(trajectory[, "B6-Q4-3"])
+score_q5 <- as.numeric(trajectory[, "B6-Q5"])
+score_combined <- rep(NA_real_, nrow(trajectory))
+both_scored <- is.finite(score_q43) & is.finite(score_q5)
+score_combined[both_scored] <- as.numeric(
+  score_q43[both_scored] == 1 & score_q5[both_scored] == 1)
+
+# Plot the proportion correct on each Block 6 item, split by grade.
+acc_scores <- list("B6-Q4-3" = score_q43,
+                   "B6-Q5" = score_q5,
+                   "B6-Q4-Q5-Combined" = score_combined)
+bar_span <- 0.72
+
+op <- par(mfrow = c(1, 3), oma = c(2.6, 2.8, 3.2, 0.4))
+for(panel_i in seq_along(acc_scores)){
+  item_name <- names(acc_scores)[panel_i]
+  item_score <- acc_scores[[panel_i]]
+  if(panel_i == 1){
+    par(mar = c(2.2, 3.0, 0.5, 0.3))
+    }else{
+    par(mar = c(2.2, 0.7, 0.5, 0.3))
+    }
+
+  plot(NA, xlim = c(0.4, n_bar + 0.6), ylim = c(0, 1.12),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  for(group_i in seq_len(n_bar)){
+    group_name <- bar_group[group_i]
+    if(group_name == "Everyone"){
+      in_group <- rep(TRUE, length(item_score))
+      }else{
+      in_group <- grade_label %in% group_name
+      }
+    scored_group <- in_group & is.finite(item_score)
+    n_scored <- sum(scored_group)
+    acc_prop <- 0
+    if(n_scored > 0){
+      acc_prop <- mean(item_score[scored_group] == 1)
+      }
+    bar_left <- group_i - bar_span / 2
+    bar_right <- group_i + bar_span / 2
+    rect(bar_left, 0, bar_right, acc_prop,
+      col = bar_fill[group_name], border = NA)
+    if(n_scored > 0){
+      text(group_i, acc_prop, sprintf("%.1f%%", 100 * acc_prop),
+        adj = c(0.5, -0.25), cex = 0.75, xpd = TRUE)
+      }
+    }
+  axis(1, at = seq_len(n_bar), labels = bar_group, las = 1, line = 0,
+    cex.axis = 0.85)
+  if(panel_i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0, cex.axis = 0.85)
+    }
+  mtext(item_name, side = 3, line = -1.4, cex = 1)
+  }
+mtext("Proportion correct", side = 2, outer = TRUE, line = 0.9)
+mtext("Grade", side = 1, outer = TRUE, line = 0.8)
+mtext("B6-Q4-3 and B6-Q5 accuracy by grade", side = 3, outer = TRUE, line = 1.5, adj = 0)
+par(op)
+```
+
+```{r, sr_b6_q4_q5_discriminability, echo=FALSE, results="asis"}
+# Score the two items and the combined item.
+score_q43 <- as.numeric(trajectory[, "B6-Q4-3"])
+score_q5 <- as.numeric(trajectory[, "B6-Q5"])
+score_combined <- rep(NA_real_, nrow(trajectory))
+both_scored <- is.finite(score_q43) & is.finite(score_q5)
+score_combined[both_scored] <- as.numeric(
+  score_q43[both_scored] == 1 & score_q5[both_scored] == 1)
+disc_score <- list("B6-Q4-3" = score_q43,
+                   "B6-Q5" = score_q5,
+                   "B6-Q4-Q5-Combined" = score_combined)
+disc_drop <- list("B6-Q4-3" = "B6-Q4-3",
+                  "B6-Q5" = "B6-Q5",
+                  "B6-Q4-Q5-Combined" = c("B6-Q4-3", "B6-Q5"))
+disc_sets <- list("All items" = sr_item_order)
+group_name <- c("Total", observed_grades)
+group_label <- c("Total", unname(grade_title[observed_grades]))
+n_group <- length(group_name)
+n_disc_item <- length(disc_score)
+
+# Fill Difficulty and Discriminability for each item and group.
+for(e in seq_along(disc_sets)){
+  set_name <- names(disc_sets)[e]
+  set_items <- disc_sets[[set_name]]
+  diff_mat <- matrix(NA_real_, nrow = n_disc_item, ncol = n_group)
+  disc_mat <- matrix(NA_real_, nrow = n_disc_item, ncol = n_group)
+  diff_n_total <- rep(NA_integer_, n_disc_item)
+  disc_n_complete <- rep(NA_integer_, n_disc_item)
+  rownames(diff_mat) <- names(disc_score)
+  rownames(disc_mat) <- names(disc_score)
+  for(a in seq_len(n_group)){
+    in_group <- rep(TRUE, nrow(trajectory))
+    if(!(group_name[a] %in% "Total")){
+      in_group <- grade_label %in% group_name[a]
+      }
+    for(i in seq_len(n_disc_item)){
+      item_name <- names(disc_score)[i]
+      item_score <- disc_score[[item_name]][in_group]
+      rest_items <- setdiff(set_items, disc_drop[[item_name]])
+      rest_mat <- as.matrix(trajectory[in_group, rest_items, drop = FALSE])
+      mode(rest_mat) <- "numeric"
+      diff_keep <- is.finite(item_score)
+      keep_session <- complete.cases(rest_mat) & is.finite(item_score)
+      rest_score <- rowSums(rest_mat)
+      if(sum(diff_keep) > 0){
+        diff_mat[i, a] <- mean(item_score[diff_keep])
+        }
+      if(sum(keep_session) >= 2){
+        item_keep <- item_score[keep_session]
+        rest_keep <- rest_score[keep_session]
+        if(is.finite(sd(item_keep)) && is.finite(sd(rest_keep)) &&
+           sd(item_keep) > 0 && sd(rest_keep) > 0){
+          disc_mat[i, a] <- cor(item_keep, rest_keep)
+          }
+        }
+      if(group_name[a] %in% "Total"){
+        diff_n_total[i] <- sum(diff_keep)
+        disc_n_complete[i] <- sum(keep_session)
+        }
+      }
+    }
+
+  # Print a table with a merged title over each index.
+  cat("<p class=\"sr-index-set\">Discriminability and Difficulty</p>\n")
+  cat("<div class=\"sr-index-wrap\">\n")
+  cat("<table class=\"sr-index-table\">\n")
+  cat("<thead>\n<tr>\n")
+  cat("<th rowspan=\"2\">Item</th>\n")
+  cat("<th colspan=\"", n_group + 1, "\">Difficulty</th>\n", sep = "")
+  cat("<th colspan=\"", n_group + 1,
+      "\" class=\"sr-index-split\">Discriminability</th>\n", sep = "")
+  cat("</tr>\n<tr>\n")
+  cat("<th>N total</th>\n")
+  for(a in seq_len(n_group)){
+    cat("<th>", group_label[a], "</th>\n", sep = "")
+    }
+  cat("<th class=\"sr-index-split\">N complete</th>\n")
+  for(a in seq_len(n_group)){
+    cat("<th>", group_label[a], "</th>\n", sep = "")
+    }
+  cat("</tr>\n</thead>\n<tbody>\n")
+  for(i in seq_len(n_disc_item)){
+    cat("<tr>\n")
+    cat("<td class=\"sr-item-name\">", names(disc_score)[i], "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", diff_n_total[i], "</td>\n", sep = "")
+    for(a in seq_len(n_group)){
+      diff_text <- "NA"
+      if(is.finite(diff_mat[i, a])){
+        diff_text <- sprintf("%.3f", diff_mat[i, a])
+        }
+      cat("<td class=\"sr-index-num\">", diff_text, "</td>\n", sep = "")
+      }
+    cat("<td class=\"sr-index-num sr-index-split\">", disc_n_complete[i],
+        "</td>\n", sep = "")
+    for(a in seq_len(n_group)){
+      disc_text <- "NA"
+      if(is.finite(disc_mat[i, a])){
+        disc_text <- sprintf("%.3f", disc_mat[i, a])
+        }
+      cat("<td class=\"sr-index-num\">", disc_text, "</td>\n", sep = "")
+      }
+    cat("</tr>\n")
+    }
+  cat("</tbody>\n</table>\n</div>\n")
+  }
+```
+
+```{r, sr_b6_q4_q5_choice_by_score, fig.width=15, fig.height=8.6, echo=FALSE}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Map each stored picture name to the choice text shown on the item screen.
+q43_file <- c("sugar_seed_1" = "White 4-sugar", "sugar_seed_2" = "Red 2-sugar",
+              "sugar_seed_3" = "Red 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+q5_file <- c("sugar_seed_3" = "Red 4-sugar", "sugar_seed_5" = "White 0-sugar",
+             "sugar_seed_1" = "White 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+choice_item <- c("B6-Q4-3", "B6-Q5")
+choice_map <- list("B6-Q4-3" = q43_file, "B6-Q5" = q5_file)
+choice_key <- c("B6-Q4-3" = "Red 4-sugar", "B6-Q5" = "White 0-sugar")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+panel_name <- c("B6-Q4-3", "B6-Q4-Q5-Combined", "B6-Q5")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice[[one_item]] <- unname(item_choice[session_key])
+  }
+score_q43 <- score_mat[, "B6-Q4-3"]
+score_q5 <- score_mat[, "B6-Q5"]
+score_combined <- as.numeric(score_q43 == 1 & score_q5 == 1)
+rest_score <- list("B6-Q4-3" = total_score - score_q43,
+                   "B6-Q4-Q5-Combined" = total_score - score_q43 - score_q5,
+                   "B6-Q5" = total_score - score_q5)
+rest_max <- c("B6-Q4-3" = length(sr_item_order) - 1,
+              "B6-Q4-Q5-Combined" = length(sr_item_order) - 2,
+              "B6-Q5" = length(sr_item_order) - 1)
+
+op <- par(oma = c(0.4, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  panel_max <- unname(rest_max[one_panel])
+  par(mar = c(6.6, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(4, panel_max), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  if(one_panel %in% "B6-Q4-Q5-Combined"){
+    score_level <- sort(unique(panel_rest[complete_session & panel_rest >= 4]))
+    score_n <- rep(0L, length(score_level))
+    for(e in seq_along(score_level)){
+      score_n[e] <- sum(complete_session & panel_rest %in% score_level[e])
+      }
+    max_n <- max(score_n, 1)
+    point_cex <- 0.45 + 1.35 * sqrt(score_n / max_n)
+    choice_prop <- rep(NA_real_, length(score_level))
+    ci_low <- rep(NA_real_, length(score_level))
+    ci_high <- rep(NA_real_, length(score_level))
+    for(e in seq_along(score_level)){
+      in_score <- complete_session & panel_rest %in% score_level[e]
+      n_score <- sum(in_score)
+      n_choice <- sum(score_combined[in_score] == 1)
+      choice_prop[e] <- n_choice / n_score
+      ci_pair <- binom.test(n_choice, n_score)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    for(e in seq_along(score_level)){
+      if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+        segments(score_level[e], ci_low[e], score_level[e], ci_high[e],
+          col = line_other, lwd = 1)
+        }
+      }
+    lines(score_level, choice_prop, col = line_other, lwd = 2.6)
+    points(score_level, choice_prop, col = line_other, pch = 19, cex = point_cex)
+    legend("bottom", inset = c(0, -0.38), legend = "\u2713 Both correct",
+      col = line_other, lwd = 2.6, lty = 1, pch = NA, bty = "n",
+      cex = 0.72, xpd = NA)
+    legend("bottom", inset = c(0, -0.38), legend = "\u2713 Both correct",
+      col = line_other, lwd = NA, lty = NA, pch = 19, bty = "n",
+      cex = 0.72, text.col = NA, xpd = NA)
+    }else{
+    one_map <- choice_map[[one_panel]]
+    score_level <- sort(unique(panel_rest[complete_session & panel_rest >= 4]))
+    score_n <- rep(0L, length(score_level))
+    for(e in seq_along(score_level)){
+      score_n[e] <- sum(complete_session & panel_rest %in% score_level[e])
+      }
+    max_n <- max(score_n, 1)
+    point_cex <- 0.45 + 1.35 * sqrt(score_n / max_n)
+    legend_label <- unname(one_map)
+    legend_col <- rep(line_other, length(one_map))
+    legend_lwd <- rep(1.6, length(one_map))
+    for(a in seq_along(one_map)){
+      choice_name <- unname(one_map[a])
+      choice_prop <- rep(NA_real_, length(score_level))
+      ci_low <- rep(NA_real_, length(score_level))
+      ci_high <- rep(NA_real_, length(score_level))
+      for(e in seq_along(score_level)){
+        in_score <- complete_session & panel_rest %in% score_level[e]
+        n_score <- sum(in_score)
+        n_choice <- sum(session_choice[[one_panel]][in_score] %in% choice_name)
+        choice_prop[e] <- n_choice / n_score
+        ci_pair <- binom.test(n_choice, n_score)$conf.int
+        ci_low[e] <- ci_pair[1]
+        ci_high[e] <- ci_pair[2]
+        }
+      line_col <- line_other
+      line_lwd <- 1.6
+      if(choice_name %in% choice_key[one_panel]){
+        line_col <- line_key
+        line_lwd <- 2.6
+        legend_label[a] <- paste0("\u2713 ", choice_name)
+        legend_lwd[a] <- 2.6
+        }
+      legend_col[a] <- line_col
+      for(e in seq_along(score_level)){
+        if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+          segments(score_level[e], ci_low[e], score_level[e], ci_high[e],
+            col = line_col, lwd = 1)
+          }
+        }
+      lines(score_level, choice_prop, col = line_col, lwd = line_lwd)
+      points(score_level, choice_prop, col = line_col, pch = 19, cex = point_cex)
+      }
+    legend("bottom", inset = c(0, -0.38), legend = legend_label, col = legend_col,
+      lwd = legend_lwd, lty = 1, pch = NA, horiz = FALSE, ncol = 2,
+      bty = "n", cex = 0.68, xpd = NA)
+    legend("bottom", inset = c(0, -0.38), legend = legend_label, col = legend_col,
+      lwd = NA, lty = NA, pch = 19, horiz = FALSE, ncol = 2,
+      bty = "n", cex = 0.68, text.col = NA, xpd = NA)
+    }
+  axis(1, at = seq(4, panel_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+    legend(7, 0.9, col = c(line_key, line_other),
+      legend = c("Correct answer", "Incorrect answer"),
+      lwd = c(2.6, 1.6), lty = c(1, 1), pch = c(NA, NA),
+      bty = "n", cex = 1, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+# Histogram of the rest score used on each panel.
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  panel_max <- unname(rest_max[one_panel])
+  score_break <- seq(-0.5, panel_max + 0.5, by = 1)
+  score_hist <- hist(panel_rest[complete_session], breaks = score_break, plot = FALSE)
+  hist_keep <- score_hist$mids >= 4
+  par(mar = c(4.2, 3.4, 1.2, 0.8))
+  plot(NA, xlim = c(4, panel_max), ylim = c(0, max(score_hist$counts[hist_keep], 1)),
+    axes = FALSE, ann = FALSE)
+  rect(score_break[-length(score_break)], 0, score_break[-1], score_hist$counts,
+    col = "#4C78A8", border = "black")
+  axis(1, at = seq(4, panel_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+    axis(2, las = 1, line = 0)
+    }
+  mtext("Rest score", side = 1, line = 2.4)
+  if(i == 1){
+    mtext("Sessions", side = 2, line = 2.4)
+    }
+  }
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B6-Q4-3 and B6-Q5 choices by rest score, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+```
+
+```{r, sr_b6_q4_q5_choice_by_quintile, fig.width=15, fig.height=8.6, echo=FALSE, results="asis"}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Map each stored picture name to the choice text shown on the item screen.
+q43_file <- c("sugar_seed_1" = "White 4-sugar", "sugar_seed_2" = "Red 2-sugar",
+              "sugar_seed_3" = "Red 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+q5_file <- c("sugar_seed_3" = "Red 4-sugar", "sugar_seed_5" = "White 0-sugar",
+             "sugar_seed_1" = "White 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+choice_item <- c("B6-Q4-3", "B6-Q5")
+choice_map <- list("B6-Q4-3" = q43_file, "B6-Q5" = q5_file)
+choice_key <- c("B6-Q4-3" = "Red 4-sugar", "B6-Q5" = "White 0-sugar")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+panel_name <- c("B6-Q4-3", "B6-Q4-Q5-Combined", "B6-Q5")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice[[one_item]] <- unname(item_choice[session_key])
+  }
+score_combined <- as.numeric(score_mat[, "B6-Q4-3"] == 1 & score_mat[, "B6-Q5"] == 1)
+
+# Form quintiles from the rest score used on each panel.
+rest_score <- list("B6-Q4-3" = total_score - score_mat[, "B6-Q4-3"],
+                   "B6-Q4-Q5-Combined" = total_score - score_mat[, "B6-Q4-3"] - score_mat[, "B6-Q5"],
+                   "B6-Q5" = total_score - score_mat[, "B6-Q5"])
+panel_quintile <- list()
+quintile_label <- paste0("Q", 1:5)
+quintile_n_tab <- matrix(NA_integer_, nrow = 5, ncol = length(panel_name))
+quintile_low_tab <- matrix(NA_real_, nrow = 5, ncol = length(panel_name))
+quintile_high_tab <- matrix(NA_real_, nrow = 5, ncol = length(panel_name))
+colnames(quintile_n_tab) <- panel_name
+colnames(quintile_low_tab) <- panel_name
+colnames(quintile_high_tab) <- panel_name
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  quintile_id <- rep(NA_integer_, length(panel_rest))
+  complete_score <- panel_rest[complete_session]
+  score_cut <- quantile(complete_score, probs = seq(0, 1, by = 0.2), names = FALSE)
+  if(length(unique(score_cut)) == 6){
+    score_cut[1] <- score_cut[1] - 0.01
+    quintile_id[complete_session] <- as.integer(cut(complete_score, breaks = score_cut,
+      include.lowest = TRUE, labels = FALSE))
+    }else{
+    rank_score <- rank(complete_score, ties.method = "first")
+    quintile_id[complete_session] <- as.integer(ceiling(rank_score / length(complete_score) * 5))
+    quintile_id[quintile_id > 5] <- 5L
+    }
+  panel_quintile[[one_panel]] <- quintile_id
+  for(e in 1:5){
+    in_quintile <- complete_session & quintile_id %in% e
+    quintile_n_tab[e, i] <- sum(in_quintile)
+    quintile_low_tab[e, i] <- min(panel_rest[in_quintile])
+    quintile_high_tab[e, i] <- max(panel_rest[in_quintile])
+    }
+  }
+
+op <- par(oma = c(0.6, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  quintile_id <- panel_quintile[[one_panel]]
+  par(mar = c(4.2, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(0.6, 5.4), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  if(one_panel %in% "B6-Q4-Q5-Combined"){
+    quintile_n <- rep(0L, 5)
+    for(e in 1:5){
+      quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+      }
+    max_n <- max(quintile_n)
+    point_cex <- 0.55 + 1.25 * sqrt(quintile_n / max_n)
+    choice_prop <- rep(NA_real_, 5)
+    ci_low <- rep(NA_real_, 5)
+    ci_high <- rep(NA_real_, 5)
+    for(e in 1:5){
+      in_quintile <- complete_session & quintile_id %in% e
+      n_quintile <- sum(in_quintile)
+      n_choice <- sum(score_combined[in_quintile] == 1)
+      choice_prop[e] <- n_choice / n_quintile
+      ci_pair <- binom.test(n_choice, n_quintile)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    for(e in 1:5){
+      if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+        segments(e, ci_low[e], e, ci_high[e], col = line_other, lwd = 1)
+        }
+      }
+    lines(1:5, choice_prop, col = line_other, lwd = 2.6)
+    points(1:5, choice_prop, col = line_other, pch = 19, cex = point_cex)
+    }else{
+    one_map <- choice_map[[one_panel]]
+    quintile_n <- rep(0L, 5)
+    for(e in 1:5){
+      quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+      }
+    max_n <- max(quintile_n)
+    point_cex <- 0.55 + 1.25 * sqrt(quintile_n / max_n)
+    for(a in seq_along(one_map)){
+      choice_name <- unname(one_map[a])
+      choice_prop <- rep(NA_real_, 5)
+      ci_low <- rep(NA_real_, 5)
+      ci_high <- rep(NA_real_, 5)
+      for(e in 1:5){
+        in_quintile <- complete_session & quintile_id %in% e
+        n_quintile <- sum(in_quintile)
+        n_choice <- sum(session_choice[[one_panel]][in_quintile] %in% choice_name)
+        choice_prop[e] <- n_choice / n_quintile
+        ci_pair <- binom.test(n_choice, n_quintile)$conf.int
+        ci_low[e] <- ci_pair[1]
+        ci_high[e] <- ci_pair[2]
+        }
+      line_col <- line_other
+      line_lwd <- 1.6
+      if(choice_name %in% choice_key[one_panel]){
+        line_col <- line_key
+        line_lwd <- 2.6
+        }
+      for(e in 1:5){
+        if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+          segments(e, ci_low[e], e, ci_high[e], col = line_col, lwd = 1)
+          }
+        }
+      lines(1:5, choice_prop, col = line_col, lwd = line_lwd)
+      points(1:5, choice_prop, col = line_col, pch = 19, cex = point_cex)
+      }
+    }
+  axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+  if(i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+    legend(1.8, 0.9, col = c(line_key, line_other),
+      legend = c("Correct answer", "Incorrect answer"),
+      lwd = c(2.6, 1.6), lty = c(1, 1), pch = c(NA, NA),
+      bty = "n", cex = 1, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+quintile_id <- panel_quintile[["B6-Q4-Q5-Combined"]]
+quintile_n <- rep(0L, 5)
+for(e in 1:5){
+  quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+  }
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0.6, 5.4), ylim = c(0, max(quintile_n)),
+  axes = FALSE, ann = FALSE)
+rect(1:5 - 0.35, 0, 1:5 + 0.35, quintile_n,
+  col = "#4C78A8", border = "black")
+axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Rest-score quintile", side = 1, line = 2.4)
+mtext("Sessions", side = 2, line = 2.4)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B6-Q4-3 and B6-Q5 choices by rest-score quintile, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+
+# Print one quintile table, with a merged title over each panel.
+n_panel <- length(panel_name)
+cat("<div class=\"sr-index-wrap\">\n")
+cat("<table class=\"sr-index-table sr-quintile-table\">\n")
+cat("<thead>\n<tr>\n")
+cat("<th rowspan=\"2\">Quintile</th>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th colspan=\"3\"", split_attr, ">", panel_name[i], "</th>\n", sep = "")
+  }
+cat("</tr>\n<tr>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th", split_attr, ">N</th>\n", sep = "")
+  cat("<th>Low</th>\n")
+  cat("<th>High</th>\n")
+  }
+cat("</tr>\n</thead>\n<tbody>\n")
+for(e in 1:5){
+  cat("<tr>\n")
+  cat("<td class=\"sr-item-name\">", quintile_label[e], "</td>\n", sep = "")
+  for(i in seq_len(n_panel)){
+    split_attr <- ""
+    if(i > 1){
+      split_attr <- " sr-index-split"
+      }
+    cat("<td class=\"sr-index-num", split_attr, "\">", quintile_n_tab[e, i],
+        "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_low_tab[e, i], "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_high_tab[e, i], "</td>\n", sep = "")
+    }
+  cat("</tr>\n")
+  }
+cat("</tbody>\n</table>\n</div>\n")
+```
+
+We complement these empirical results with a multinomial logistic regression with the centered total test score as a predictor of the answer choice (and the correct choice as the reference category).
+
+Below we show the regression results for each item across two tables: The intercept table shows the estimated log-odds at the mean total score, the predicted probability of each choice at the mean total score, and the p-value. The centered total-score table shows the estimated change in log-odds per one-point increase, the predicted probability of each choice when the total score is one point above that mean, and the p-value.
+
+```{r, sr_b6_q4_q5_choice_multinom, echo=FALSE}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+
+# Map each stored picture name to the choice text shown on the item screen.
+q43_file <- c("sugar_seed_1" = "White 4-sugar", "sugar_seed_2" = "Red 2-sugar",
+              "sugar_seed_3" = "Red 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+q5_file <- c("sugar_seed_3" = "Red 4-sugar", "sugar_seed_5" = "White 0-sugar",
+             "sugar_seed_1" = "White 4-sugar", "sugar_seed_4" = "Brown 0-sugar")
+choice_item <- c("B6-Q4-3", "B6-Q5")
+choice_map <- list("B6-Q4-3" = q43_file, "B6-Q5" = q5_file)
+choice_key <- c("B6-Q4-3" = "Red 4-sugar", "B6-Q5" = "White 0-sugar")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice <- unname(item_choice[session_key])
+  choice_level <- c(choice_key[one_item], setdiff(unname(one_map), choice_key[one_item]))
+  choice_factor <- factor(session_choice[complete_session], levels = choice_level)
+  score_mean <- mean(total_score[complete_session])
+  score_predictor <- total_score[complete_session] - score_mean
+  fit_model <- nnet::multinom(choice_factor ~ score_predictor, trace = FALSE)
+  fit_coef <- coef(fit_model)
+  fit_se <- summary(fit_model)$standard.errors
+  cat(one_item, "\n", sep = "")
+  cat("Reference choice: ", choice_level[1], "\n", sep = "")
+  cat("N = ", sum(complete_session), "; Mean total score: ",
+      round(score_mean, 3), "\n\n", sep = "")
+  # Predicted probabilities from the intercepts and the score coefficients.
+  intercept_value <- rep(0, length(choice_level))
+  names(intercept_value) <- choice_level
+  score_coef <- rep(0, length(choice_level))
+  names(score_coef) <- choice_level
+  intercept_p <- rep(NA_real_, length(choice_level))
+  names(intercept_p) <- choice_level
+  score_p <- rep(NA_real_, length(choice_level))
+  names(score_p) <- choice_level
+  for(a in seq_len(nrow(fit_coef))){
+    choice_name <- rownames(fit_coef)[a]
+    intercept_value[choice_name] <- fit_coef[a, "(Intercept)"]
+    score_coef[choice_name] <- fit_coef[a, "score_predictor"]
+    intercept_z <- fit_coef[a, "(Intercept)"] / fit_se[a, "(Intercept)"]
+    score_z <- fit_coef[a, "score_predictor"] / fit_se[a, "score_predictor"]
+    intercept_p[choice_name] <- 2 * stats::pnorm(-abs(intercept_z))
+    score_p[choice_name] <- 2 * stats::pnorm(-abs(score_z))
+    }
+  exp_mean <- exp(intercept_value)
+  prob_mean <- exp_mean / sum(exp_mean)
+  exp_plus <- exp(intercept_value + score_coef)
+  prob_plus <- exp_plus / sum(exp_plus)
+  choice_label <- choice_level
+  choice_label[choice_level %in% choice_key[one_item]] <- paste0("\u2713 ",
+    choice_level[choice_level %in% choice_key[one_item]])
+  intercept_p_text <- rep(NA_character_, length(choice_level))
+  score_p_text <- rep(NA_character_, length(choice_level))
+  for(a in seq_along(choice_level)){
+    if(is.finite(intercept_p[a]) && intercept_p[a] < 0.001){
+      intercept_p_text[a] <- "<0.001"
+      }
+    if(is.finite(intercept_p[a]) && intercept_p[a] >= 0.001){
+      intercept_p_text[a] <- sprintf("%.3f", intercept_p[a])
+      }
+    if(is.finite(score_p[a]) && score_p[a] < 0.001){
+      score_p_text[a] <- "<0.001"
+      }
+    if(is.finite(score_p[a]) && score_p[a] >= 0.001){
+      score_p_text[a] <- sprintf("%.3f", score_p[a])
+      }
+    }
+  intercept_tab <- data.frame(Choice = choice_label,
+                              Estimate = round(as.numeric(intercept_value), 3),
+                              Probability = round(as.numeric(prob_mean), 3),
+                              p = intercept_p_text,
+                              stringsAsFactors = FALSE)
+  score_tab <- data.frame(Choice = choice_label,
+                          Estimate = round(as.numeric(score_coef), 3),
+                          Probability = round(as.numeric(prob_plus), 3),
+                          p = score_p_text,
+                          stringsAsFactors = FALSE)
+  cat("Intercept parameters:\n")
+  cat("-> Estimated log-odds at mean score\n")
+  cat("-> Implied probability of choice at mean score\n")
+  print(intercept_tab, row.names = FALSE)
+  cat("\nCentered total score parameters:\n")
+  cat("-> Estimated change in log-odds per one-point increase\n")
+  cat("-> Implied probability of choice at one point above the mean score\n")
+  print(score_tab, row.names = FALSE)
+  if(i < length(choice_item)){
+    cat("\n")
+    }
+  }
+```
+
+
+### B4-Q5-1
+
+```{r, sr_b4_q5_1_explain, echo=FALSE, results="asis", fig.width=7.2, fig.height=5.4, out.width="55%", fig.align="center", code=readLines(here::here("src", "script-routines", "explain-b4-q5-1.R"))}
+```
+
+Item `B4-Q5-1` tests children's theory of mind (see above). Even though children seem to perform poorly on this item, 
+
+```{r, sr_b4_q5_1_discriminability, echo=FALSE, results="asis"}
+# Score this item.
+item_score_all <- as.numeric(trajectory[, "B4-Q5-1"])
+group_name <- c("Total", observed_grades)
+group_label <- c("Total", unname(grade_title[observed_grades]))
+n_group <- length(group_name)
+diff_mat <- matrix(NA_real_, nrow = 1, ncol = n_group)
+disc_mat <- matrix(NA_real_, nrow = 1, ncol = n_group)
+rownames(diff_mat) <- "B4-Q5-1"
+rownames(disc_mat) <- "B4-Q5-1"
+diff_n_total <- NA_integer_
+disc_n_complete <- NA_integer_
+
+# Fill Difficulty and Discriminability for each group.
+for(a in seq_len(n_group)){
+  in_group <- rep(TRUE, nrow(trajectory))
+  if(!(group_name[a] %in% "Total")){
+    in_group <- grade_label %in% group_name[a]
+    }
+  item_score <- item_score_all[in_group]
+  rest_items <- setdiff(sr_item_order, "B4-Q5-1")
+  rest_mat <- as.matrix(trajectory[in_group, rest_items, drop = FALSE])
+  mode(rest_mat) <- "numeric"
+  diff_keep <- is.finite(item_score)
+  keep_session <- complete.cases(rest_mat) & is.finite(item_score)
+  rest_score <- rowSums(rest_mat)
+  if(sum(diff_keep) > 0){
+    diff_mat[1, a] <- mean(item_score[diff_keep])
+    }
+  if(sum(keep_session) >= 2){
+    item_keep <- item_score[keep_session]
+    rest_keep <- rest_score[keep_session]
+    if(is.finite(sd(item_keep)) && is.finite(sd(rest_keep)) &&
+       sd(item_keep) > 0 && sd(rest_keep) > 0){
+      disc_mat[1, a] <- cor(item_keep, rest_keep)
+      }
+    }
+  if(group_name[a] %in% "Total"){
+    diff_n_total <- sum(diff_keep)
+    disc_n_complete <- sum(keep_session)
+    }
+  }
+
+# Print a table with a merged title over each index.
+cat("<p class=\"sr-index-set\">Discriminability and Difficulty</p>\n")
+cat("<div class=\"sr-index-wrap\">\n")
+cat("<table class=\"sr-index-table\">\n")
+cat("<thead>\n<tr>\n")
+cat("<th rowspan=\"2\">Item</th>\n")
+cat("<th colspan=\"", n_group + 1, "\">Difficulty</th>\n", sep = "")
+cat("<th colspan=\"", n_group + 1,
+    "\" class=\"sr-index-split\">Discriminability</th>\n", sep = "")
+cat("</tr>\n<tr>\n")
+cat("<th>N total</th>\n")
+for(a in seq_len(n_group)){
+  cat("<th>", group_label[a], "</th>\n", sep = "")
+  }
+cat("<th class=\"sr-index-split\">N complete</th>\n")
+for(a in seq_len(n_group)){
+  cat("<th>", group_label[a], "</th>\n", sep = "")
+  }
+cat("</tr>\n</thead>\n<tbody>\n")
+cat("<tr>\n")
+cat("<td class=\"sr-item-name\">B4-Q5-1</td>\n")
+cat("<td class=\"sr-index-num\">", diff_n_total, "</td>\n", sep = "")
+for(a in seq_len(n_group)){
+  diff_text <- "NA"
+  if(is.finite(diff_mat[1, a])){
+    diff_text <- sprintf("%.3f", diff_mat[1, a])
+    }
+  cat("<td class=\"sr-index-num\">", diff_text, "</td>\n", sep = "")
+  }
+cat("<td class=\"sr-index-num sr-index-split\">", disc_n_complete, "</td>\n",
+    sep = "")
+for(a in seq_len(n_group)){
+  disc_text <- "NA"
+  if(is.finite(disc_mat[1, a])){
+    disc_text <- sprintf("%.3f", disc_mat[1, a])
+    }
+  cat("<td class=\"sr-index-num\">", disc_text, "</td>\n", sep = "")
+  }
+cat("</tr>\n")
+cat("</tbody>\n</table>\n</div>\n")
+```
+
+```{r, sr_b4_q5_1_choice_by_score, fig.width=12, fig.height=8.6, echo=FALSE, results="asis"}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Map each stored picture name to the choice text shown on the item screen.
+q51_file <- c("bush_birds" = "Birds ate the berries",
+              "bush_bugs" = "Bugs ate the berries",
+              "emma_bush_berries" = "Emma ate the berries",
+              "bush_bees" = "Bees ate the berries")
+choice_key <- "Birds ate the berries"
+choice_mode <- "Emma ate the berries"
+line_key <- "#2CA02C"
+line_mode <- "#D62728"
+line_other <- "#222222"
+point_key <- "#2CA02C"
+point_mode <- "#D62728"
+point_other <- "#222222"
+
+# Keep one stored choice per session on this item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+item_hit <- afc_long[, "scir_item_num"] %in% "B4-Q5-1" & choice_file %in% names(q51_file)
+item_choice <- stats::setNames(unname(q51_file[choice_file[item_hit]]), afc_key[item_hit])
+session_choice <- unname(item_choice[session_key])
+score_q51 <- score_mat[, "B4-Q5-1"]
+rest_score <- total_score - score_q51
+rest_max <- length(sr_item_order) - 1
+
+# Assign complete sessions to rest-score quintiles, leaving out B4-Q5-1.
+quintile_id <- rep(NA_integer_, length(rest_score))
+complete_score <- rest_score[complete_session]
+score_cut <- quantile(complete_score, probs = seq(0, 1, by = 0.2), names = FALSE)
+if(length(unique(score_cut)) == 6){
+  score_cut[1] <- score_cut[1] - 0.01
+  quintile_id[complete_session] <- as.integer(cut(complete_score, breaks = score_cut,
+    include.lowest = TRUE, labels = FALSE))
+  }else{
+  rank_score <- rank(complete_score, ties.method = "first")
+  quintile_id[complete_session] <- as.integer(ceiling(rank_score / length(complete_score) * 5))
+  quintile_id[quintile_id > 5] <- 5L
+  }
+quintile_label <- paste0("Q", 1:5)
+panel_name <- "B4-Q5-1"
+quintile_n_tab <- matrix(NA_integer_, nrow = 5, ncol = 1)
+quintile_low_tab <- matrix(NA_real_, nrow = 5, ncol = 1)
+quintile_high_tab <- matrix(NA_real_, nrow = 5, ncol = 1)
+colnames(quintile_n_tab) <- panel_name
+colnames(quintile_low_tab) <- panel_name
+colnames(quintile_high_tab) <- panel_name
+for(e in 1:5){
+  in_quintile <- complete_session & quintile_id %in% e
+  quintile_n_tab[e, 1] <- sum(in_quintile)
+  quintile_low_tab[e, 1] <- min(rest_score[in_quintile])
+  quintile_high_tab[e, 1] <- max(rest_score[in_quintile])
+  }
+
+op <- par(oma = c(0.4, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+
+# Rest-score panel.
+par(mar = c(4.2, 3.4, 1.6, 0.8))
+plot(NA, xlim = c(4, rest_max), ylim = c(0, 1),
+  axes = FALSE, ann = FALSE)
+abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+score_level <- sort(unique(rest_score[complete_session & rest_score >= 4]))
+score_n <- rep(0L, length(score_level))
+for(e in seq_along(score_level)){
+  score_n[e] <- sum(complete_session & rest_score %in% score_level[e])
+  }
+max_n <- max(score_n, 1)
+point_cex <- 0.45 + 1.35 * sqrt(score_n / max_n)
+for(a in seq_along(q51_file)){
+  choice_name <- unname(q51_file[a])
+  choice_prop <- rep(NA_real_, length(score_level))
+  ci_low <- rep(NA_real_, length(score_level))
+  ci_high <- rep(NA_real_, length(score_level))
+  for(e in seq_along(score_level)){
+    in_score <- complete_session & rest_score %in% score_level[e]
+    n_score <- sum(in_score)
+    n_choice <- sum(session_choice[in_score] %in% choice_name)
+    choice_prop[e] <- n_choice / n_score
+    ci_pair <- binom.test(n_choice, n_score)$conf.int
+    ci_low[e] <- ci_pair[1]
+    ci_high[e] <- ci_pair[2]
+    }
+  line_col <- line_other
+  point_col <- point_other
+  line_lwd <- 1.6
+  if(choice_name %in% choice_mode){
+    line_col <- line_mode
+    point_col <- point_mode
+    line_lwd <- 2.6
+    }
+  if(choice_name %in% choice_key){
+    line_col <- line_key
+    point_col <- point_key
+    line_lwd <- 2.6
+    }
+  for(e in seq_along(score_level)){
+    if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+      segments(score_level[e], ci_low[e], score_level[e], ci_high[e],
+        col = line_col, lwd = 1)
+      }
+    }
+  lines(score_level, choice_prop, col = line_col, lwd = line_lwd)
+  points(score_level, choice_prop, col = point_col, pch = 19, cex = point_cex)
+  }
+axis(1, at = seq(4, rest_max, by = 2), las = 1, line = 0)
+axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+mtext("B4-Q5-1 by rest score", side = 3, line = 0.2, cex = 1)
+
+# Quintile panel.
+par(mar = c(4.2, 3.4, 1.6, 0.8))
+plot(NA, xlim = c(0.6, 5.4), ylim = c(0, 1),
+  axes = FALSE, ann = FALSE)
+abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+quintile_n <- rep(0L, 5)
+for(e in 1:5){
+  quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+  }
+max_n <- max(quintile_n)
+point_cex <- 0.55 + 1.25 * sqrt(quintile_n / max_n)
+for(a in seq_along(q51_file)){
+  choice_name <- unname(q51_file[a])
+  choice_prop <- rep(NA_real_, 5)
+  ci_low <- rep(NA_real_, 5)
+  ci_high <- rep(NA_real_, 5)
+  for(e in 1:5){
+    in_quintile <- complete_session & quintile_id %in% e
+    n_quintile <- sum(in_quintile)
+    n_choice <- sum(session_choice[in_quintile] %in% choice_name)
+    choice_prop[e] <- n_choice / n_quintile
+    ci_pair <- binom.test(n_choice, n_quintile)$conf.int
+    ci_low[e] <- ci_pair[1]
+    ci_high[e] <- ci_pair[2]
+    }
+  line_col <- line_other
+  point_col <- point_other
+  line_lwd <- 1.6
+  if(choice_name %in% choice_mode){
+    line_col <- line_mode
+    point_col <- point_mode
+    line_lwd <- 2.6
+    }
+  if(choice_name %in% choice_key){
+    line_col <- line_key
+    point_col <- point_key
+    line_lwd <- 2.6
+    }
+  for(e in 1:5){
+    if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+      segments(e, ci_low[e], e, ci_high[e], col = line_col, lwd = 1)
+      }
+    }
+  lines(1:5, choice_prop, col = line_col, lwd = line_lwd)
+  points(1:5, choice_prop, col = point_col, pch = 19, cex = point_cex)
+  }
+axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+legend(4, 0.9, col = c(line_key, line_mode, line_other),
+  legend = c("Correct answer", "No theory of mind", "Distractors"),
+  lwd = c(2.6, 2.6, 1.6), lty = c(1, 1, 1), pch = c(NA, NA, NA),
+  bty = "n", cex = 1, xjust = 0.5, yjust = 0.5, xpd = NA)
+mtext("B4-Q5-1 by rest-score quintile", side = 3, line = 0.2, cex = 1)
+
+# Histogram of the rest score.
+score_break <- seq(-0.5, rest_max + 0.5, by = 1)
+score_hist <- hist(rest_score[complete_session], breaks = score_break, plot = FALSE)
+hist_keep <- score_hist$mids >= 4
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(4, rest_max), ylim = c(0, max(score_hist$counts[hist_keep], 1)),
+  axes = FALSE, ann = FALSE)
+rect(score_break[-length(score_break)], 0, score_break[-1], score_hist$counts,
+  col = "#4C78A8", border = "black")
+axis(1, at = seq(4, rest_max, by = 2), las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Rest score", side = 1, line = 2.4)
+mtext("Sessions", side = 2, line = 2.4)
+
+# Histogram of the quintile counts.
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0.6, 5.4), ylim = c(0, max(quintile_n)),
+  axes = FALSE, ann = FALSE)
+rect(1:5 - 0.35, 0, 1:5 + 0.35, quintile_n,
+  col = "#4C78A8", border = "black")
+axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Rest-score quintile", side = 1, line = 2.4)
+mtext("Sessions", side = 2, line = 2.4)
+
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B4-Q5-1 choices, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+
+# Print the quintile table with quintiles as columns.
+cat("<div class=\"sr-index-wrap\">\n")
+cat("<table class=\"sr-index-table sr-quintile-table\">\n")
+cat("<thead>\n<tr>\n")
+cat("<th></th>\n")
+for(e in 1:5){
+  cat("<th>", quintile_label[e], "</th>\n", sep = "")
+  }
+cat("</tr>\n</thead>\n<tbody>\n")
+cat("<tr>\n")
+cat("<td class=\"sr-item-name\">N</td>\n")
+for(e in 1:5){
+  cat("<td class=\"sr-index-num\">", quintile_n_tab[e, 1], "</td>\n", sep = "")
+  }
+cat("</tr>\n<tr>\n")
+cat("<td class=\"sr-item-name\">Low</td>\n")
+for(e in 1:5){
+  cat("<td class=\"sr-index-num\">", quintile_low_tab[e, 1], "</td>\n", sep = "")
+  }
+cat("</tr>\n<tr>\n")
+cat("<td class=\"sr-item-name\">High</td>\n")
+for(e in 1:5){
+  cat("<td class=\"sr-index-num\">", quintile_high_tab[e, 1], "</td>\n", sep = "")
+  }
+cat("</tr>\n")
+cat("</tbody>\n</table>\n</div>\n")
+```
+
+
+### B5-Q2, B5-Q3, and B5-Q4
+
+```{r, sr_b5_q2_q4_explain, echo=FALSE, results="asis", fig.width=12, fig.height=5.4, out.width="92%", fig.align="center", code=readLines(here::here("src", "script-routines", "explain-b5-q2-q4.R"))}
+```
+
+Items `B5-Q2`, `B5-Q3`, and `B5-Q4` ask which comparison would answer Riley's question. `B5-Q2` asks which kind of flower butterflies like better. The keyed choice plants one purple flower and one yellow flower. `B5-Q3` asks which color of soil is best for growing a flower. The keyed choice plants the same purple flower in brown soil and in yellow soil. `B5-Q4` asks which plant food makes the plants grow tallest. The keyed choice gives two yellow flowers in the same soil the two different plant foods. On `B5-Q2`, the keyed choice is also the most common choice. On `B5-Q3` and `B5-Q4`, the keyed choice is chosen less often than another comparison.
+
+The three items are a sequence, so the joint tables below are printed for each pair. Each joint table shows the count and rate of each pair of choices. When a pair includes `B5-Q2`, that item is on the columns and the other item is on the rows. The next table in each pair shows the conditional probability of the column item given the row item.
+
+```{r, sr_b5_q2_q4_joint, echo=FALSE, results="asis"}
+# Map each stored picture name to the choice text shown on the item screen.
+q2_file <- c("flower_pair_1" = "YellowYellow",  # Two yellow flowers
+             "flower_pair_2" = "PurplePlant",  # Purple flower and leafy plant
+             "flower_pair_3" = "PurplePurple",  # Two purple flowers
+             "flower_pair_4" = "PurpleYellow")  # Purple and yellow flowers
+q3_file <- c("soil_pair_1" = "YP_BrownBrown",  # Yellow and purple, brown soil
+             "soil_pair_2" = "YY_BrownBrown",  # Two yellow, brown soil
+             "soil_pair_3" = "PP_BrownYellow",  # Two purple, brown and yellow soil
+             "soil_pair_4" = "YP_YellowBrown")  # Yellow and purple, brown and yellow soil
+q4_file <- c("plant_food_1" = "YY_BB_BottleBottle",  # Same blue food, two yellow flowers
+             "plant_food_2" = "YY_BB_BottleBox",  # Two foods, two yellow flowers
+             "plant_food_3" = "YY_BY_BottleBox",  # Two foods, brown and yellow soil
+             "plant_food_4" = "YP_BB_BottleBox")  # Two foods, yellow and purple flowers
+pair_row <- c("B5-Q3", "B5-Q3", "B5-Q4")
+pair_col <- c("B5-Q2", "B5-Q4", "B5-Q2")
+pair_row_file <- list(q3_file, q3_file, q4_file)
+pair_col_file <- list(q2_file, q4_file, q2_file)
+pair_row_key <- c("PP_BrownYellow",
+                  "PP_BrownYellow",
+                  "YY_BB_BottleBox")
+pair_col_key <- c("PurpleYellow",
+                  "YY_BB_BottleBox",
+                  "PurpleYellow")
+
+# Keep one response per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+
+for(pair_i in seq_along(pair_row)){
+  row_item <- pair_row[pair_i]
+  col_item <- pair_col[pair_i]
+  row_file <- pair_row_file[[pair_i]]
+  col_file <- pair_col_file[[pair_i]]
+  row_key <- pair_row_key[pair_i]
+  col_key <- pair_col_key[pair_i]
+  row_hit <- afc_long[, "scir_item_num"] %in% row_item & choice_file %in% names(row_file)
+  col_hit <- afc_long[, "scir_item_num"] %in% col_item & choice_file %in% names(col_file)
+  row_choice <- stats::setNames(unname(row_file[choice_file[row_hit]]), afc_key[row_hit])
+  col_choice <- stats::setNames(unname(col_file[choice_file[col_hit]]), afc_key[col_hit])
+
+  # Count sessions that answered both items.
+  both_key <- intersect(names(row_choice), names(col_choice))
+  n_both <- length(both_key)
+  row_both <- factor(row_choice[both_key], levels = unname(row_file))
+  col_both <- factor(col_choice[both_key], levels = unname(col_file))
+  joint_count <- as.matrix(table(row_both, col_both))
+  row_total <- rowSums(joint_count)
+  col_total <- colSums(joint_count)
+  mode_row <- names(row_total)[row_total == max(row_total)]
+  mode_col <- names(col_total)[col_total == max(col_total)]
+
+  # Build the joint table and the conditional table, marking the two target cells.
+  joint_cell <- matrix("", nrow = nrow(joint_count), ncol = ncol(joint_count),
+                       dimnames = dimnames(joint_count))
+  cond_cell <- joint_cell
+  for(row_i in seq_len(nrow(joint_count))){
+    for(col_i in seq_len(ncol(joint_count))){
+      cell_n <- joint_count[row_i, col_i]
+      joint_rate <- sprintf("%.3f", cell_n / n_both)
+      joint_num <- paste0(sprintf("%3d", cell_n), " (", joint_rate, ")")
+      cond_num <- sprintf("%6s", paste0(sprintf("%.1f", 100 * cell_n / row_total[row_i]), "%"))
+      mark_text <- ""
+      row_name <- rownames(joint_count)[row_i]
+      col_name <- colnames(joint_count)[col_i]
+      if(row_name %in% row_key && col_name %in% col_key){
+        mark_text <- "\u2713"
+        }
+      if(row_name %in% mode_row && col_name %in% mode_col){
+        mark_text <- "!!"
+        }
+      joint_cell[row_i, col_i] <- sprintf("%16s", paste0("   ", joint_num))
+      cond_cell[row_i, col_i] <- sprintf("%11s", paste0("   ", cond_num))
+      if(mark_text != ""){
+        joint_cell[row_i, col_i] <- sprintf("%16s",
+          paste0("  ", mark_text, " ", sub("^ +", "", joint_num)))
+        cond_cell[row_i, col_i] <- sprintf("%11s",
+          paste0("  ", mark_text, " ", sub("^ +", "", cond_num)))
+        }
+      }
+    }
+
+  row_rate <- sprintf("%.3f", row_total / n_both)
+  col_rate <- sprintf("%.3f", col_total / n_both)
+  joint_tab <- data.frame(" " = rownames(joint_cell), joint_cell,
+                          Total = sprintf("%16s", paste0("   ", sprintf("%3d", as.integer(row_total)),
+                                                         " (", row_rate, ")")),
+                          stringsAsFactors = FALSE, check.names = FALSE)
+  joint_tab <- rbind(joint_tab,
+                     c("Total", sprintf("%16s", paste0("   ", sprintf("%3d", as.integer(col_total)),
+                                                      " (", col_rate, ")")),
+                       sprintf("%16s", paste0("   ", sprintf("%3d", n_both), " (1.000)"))))
+  cond_row_total <- rep(sprintf("%11s", paste0("   ", "100.0%")), length(row_total))
+  cond_tab <- data.frame(" " = rownames(cond_cell), cond_cell,
+                         Total = cond_row_total,
+                         stringsAsFactors = FALSE, check.names = FALSE)
+  cond_tab <- rbind(cond_tab,
+                    c("Total", sprintf("%11s", paste0("   ", sprintf("%6s", paste0(sprintf("%.1f", 100 * col_total / n_both), "%")))),
+                      sprintf("%11s", paste0("   ", "100.0%"))))
+  rownames(joint_tab) <- NULL
+  rownames(cond_tab) <- NULL
+
+  # Mark the keyed choice on the row and column labels.
+  key_row <- joint_tab[, 1] %in% row_key
+  joint_tab[key_row, 1] <- paste0("\u2713 ", joint_tab[key_row, 1])
+  cond_tab[key_row, 1] <- paste0("\u2713 ", cond_tab[key_row, 1])
+  key_col <- match(col_key, names(joint_tab))
+  if(length(key_col) == 1 && !is.na(key_col)){
+    names(joint_tab)[key_col] <- paste0("\u2713 ", names(joint_tab)[key_col])
+    names(cond_tab)[key_col] <- paste0("\u2713 ", names(cond_tab)[key_col])
+    }
+
+  # Print a console table with wider gaps between columns.
+  print_joint_tab <- list(joint_tab, cond_tab)
+  print_title <- c("Joint choices", "Conditional Probability P(A|B)")
+  print_axis <- c(paste0("Rows: ", row_item, "    Columns: ", col_item),
+                  paste0("Rows: ", row_item, " (B)    Columns: ", col_item, " (A)"))
+  cat("<pre><code>## Sessions with both responses: ", n_both, "\n##\n", sep = "")
+  for(tab_i in seq_along(print_joint_tab)){
+    one_tab <- print_joint_tab[[tab_i]]
+    cat("## ", print_title[tab_i], "\n## ", print_axis[tab_i], "\n", sep = "")
+    if(tab_i == 1){
+      cat("## Each cell is Count (Rate)\n")
+      }
+    cat("##\n")
+    col_width <- nchar(names(one_tab))
+    for(col_i in seq_len(ncol(one_tab))){
+      col_width[col_i] <- max(col_width[col_i], nchar(as.character(one_tab[, col_i])))
+      }
+    header_piece <- character(ncol(one_tab))
+    for(col_i in seq_len(ncol(one_tab))){
+      header_piece[col_i] <- sprintf(paste0("%", col_width[col_i], "s"), names(one_tab)[col_i])
+      }
+    header_line <- paste(header_piece, collapse = " ")
+    cat("## ", header_line, "\n", sep = "")
+    for(row_i in seq_len(nrow(one_tab))){
+      row_piece <- character(ncol(one_tab))
+      for(col_i in seq_len(ncol(one_tab))){
+        row_piece[col_i] <- sprintf(paste0("%", col_width[col_i], "s"),
+                                    as.character(one_tab[row_i, col_i]))
+        }
+      row_line <- paste(row_piece, collapse = " ")
+      cat("## ", row_line, "\n", sep = "")
+      }
+    if(tab_i == 1){
+      cat("##\n")
+      }
+    }
+  cat("</code></pre>\n")
+  }
+```
+
+The correlations below use sessions scored on both items in each pair. Phi is the correlation of the observed 0/1 scores. The tetrachoric correlation treats each 0/1 score as a cutoff on a hidden continuous skill score.
+
+```{r, sr_b5_q2_q4_acc_cor, echo=FALSE}
+# Pairwise phi and tetrachoric correlations among the three Block 5 items.
+trio_item <- c("B5-Q2", "B5-Q3", "B5-Q4")
+pair_left <- c("B5-Q2", "B5-Q3", "B5-Q2")
+pair_right <- c("B5-Q3", "B5-Q4", "B5-Q4")
+tet_cor <- sr_tet_cor(trajectory[, trio_item])$cor
+pair_n <- rep(NA_integer_, length(pair_left))
+pair_phi <- rep(NA_real_, length(pair_left))
+pair_tet <- rep(NA_real_, length(pair_left))
+for(i in seq_along(pair_left)){
+  left_score <- as.numeric(trajectory[, pair_left[i]])
+  right_score <- as.numeric(trajectory[, pair_right[i]])
+  pair_n[i] <- sum(is.finite(left_score) & is.finite(right_score))
+  pair_phi[i] <- round(cor(left_score, right_score, use = "complete.obs"), 3)
+  pair_tet[i] <- round(tet_cor[pair_left[i], pair_right[i]], 3)
+  }
+pair_cor <- data.frame(
+  Pair = paste(pair_left, "and", pair_right),
+  N = pair_n,
+  Phi = pair_phi,
+  Tetrachoric = pair_tet,
+  stringsAsFactors = FALSE)
+print(pair_cor, row.names = FALSE)
+```
+
+```{r, sr_b5_q2_q4_discriminability, echo=FALSE, results="asis"}
+# Score the three items.
+score_q2 <- as.numeric(trajectory[, "B5-Q2"])
+score_q3 <- as.numeric(trajectory[, "B5-Q3"])
+score_q4 <- as.numeric(trajectory[, "B5-Q4"])
+disc_score <- list("B5-Q2" = score_q2,
+                   "B5-Q3" = score_q3,
+                   "B5-Q4" = score_q4)
+disc_drop <- list("B5-Q2" = "B5-Q2",
+                  "B5-Q3" = "B5-Q3",
+                  "B5-Q4" = "B5-Q4")
+disc_sets <- list("All items" = sr_item_order)
+group_name <- c("Total", observed_grades)
+group_label <- c("Total", unname(grade_title[observed_grades]))
+n_group <- length(group_name)
+n_disc_item <- length(disc_score)
+
+# Fill Difficulty and Discriminability for each item and group.
+for(e in seq_along(disc_sets)){
+  set_name <- names(disc_sets)[e]
+  set_items <- disc_sets[[set_name]]
+  diff_mat <- matrix(NA_real_, nrow = n_disc_item, ncol = n_group)
+  disc_mat <- matrix(NA_real_, nrow = n_disc_item, ncol = n_group)
+  diff_n_total <- rep(NA_integer_, n_disc_item)
+  disc_n_complete <- rep(NA_integer_, n_disc_item)
+  rownames(diff_mat) <- names(disc_score)
+  rownames(disc_mat) <- names(disc_score)
+  for(a in seq_len(n_group)){
+    in_group <- rep(TRUE, nrow(trajectory))
+    if(!(group_name[a] %in% "Total")){
+      in_group <- grade_label %in% group_name[a]
+      }
+    for(i in seq_len(n_disc_item)){
+      item_name <- names(disc_score)[i]
+      item_score <- disc_score[[item_name]][in_group]
+      rest_items <- setdiff(set_items, disc_drop[[item_name]])
+      rest_mat <- as.matrix(trajectory[in_group, rest_items, drop = FALSE])
+      mode(rest_mat) <- "numeric"
+      diff_keep <- is.finite(item_score)
+      keep_session <- complete.cases(rest_mat) & is.finite(item_score)
+      rest_score <- rowSums(rest_mat)
+      if(sum(diff_keep) > 0){
+        diff_mat[i, a] <- mean(item_score[diff_keep])
+        }
+      if(sum(keep_session) >= 2){
+        item_keep <- item_score[keep_session]
+        rest_keep <- rest_score[keep_session]
+        if(is.finite(sd(item_keep)) && is.finite(sd(rest_keep)) &&
+           sd(item_keep) > 0 && sd(rest_keep) > 0){
+          disc_mat[i, a] <- cor(item_keep, rest_keep)
+          }
+        }
+      if(group_name[a] %in% "Total"){
+        diff_n_total[i] <- sum(diff_keep)
+        disc_n_complete[i] <- sum(keep_session)
+        }
+      }
+    }
+
+  # Print a table with a merged title over each index.
+  cat("<p class=\"sr-index-set\">Discriminability and Difficulty</p>\n")
+  cat("<div class=\"sr-index-wrap\">\n")
+  cat("<table class=\"sr-index-table\">\n")
+  cat("<thead>\n<tr>\n")
+  cat("<th rowspan=\"2\">Item</th>\n")
+  cat("<th colspan=\"", n_group + 1, "\">Difficulty</th>\n", sep = "")
+  cat("<th colspan=\"", n_group + 1,
+      "\" class=\"sr-index-split\">Discriminability</th>\n", sep = "")
+  cat("</tr>\n<tr>\n")
+  cat("<th>N total</th>\n")
+  for(a in seq_len(n_group)){
+    cat("<th>", group_label[a], "</th>\n", sep = "")
+    }
+  cat("<th class=\"sr-index-split\">N complete</th>\n")
+  for(a in seq_len(n_group)){
+    cat("<th>", group_label[a], "</th>\n", sep = "")
+    }
+  cat("</tr>\n</thead>\n<tbody>\n")
+  for(i in seq_len(n_disc_item)){
+    cat("<tr>\n")
+    cat("<td class=\"sr-item-name\">", names(disc_score)[i], "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", diff_n_total[i], "</td>\n", sep = "")
+    for(a in seq_len(n_group)){
+      diff_text <- "NA"
+      if(is.finite(diff_mat[i, a])){
+        diff_text <- sprintf("%.3f", diff_mat[i, a])
+        }
+      cat("<td class=\"sr-index-num\">", diff_text, "</td>\n", sep = "")
+      }
+    cat("<td class=\"sr-index-num sr-index-split\">", disc_n_complete[i],
+        "</td>\n", sep = "")
+    for(a in seq_len(n_group)){
+      disc_text <- "NA"
+      if(is.finite(disc_mat[i, a])){
+        disc_text <- sprintf("%.3f", disc_mat[i, a])
+        }
+      cat("<td class=\"sr-index-num\">", disc_text, "</td>\n", sep = "")
+      }
+    cat("</tr>\n")
+    }
+  cat("</tbody>\n</table>\n</div>\n")
+  }
+```
+
+The next figure uses only sessions with a score on all 22 items. Each panel shows one item. Each line is the proportion of those sessions that chose one answer. The correct choice is drawn in green, and its points are green. The other choices are drawn in black, and their points are black. On each panel, the x-axis is the rest score: the total test score minus the item shown on that panel. The x-axis starts at a rest score of 4. Point area is larger when more children have that rest score. The vertical bars are 95% binomial confidence intervals. The histogram under each panel shows how many of these sessions have each rest score.
+
+```{r, sr_b5_q2_q4_choice_by_score, fig.width=15, fig.height=8.6, echo=FALSE}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Map each stored picture name to the choice text shown on the item screen.
+q2_file <- c("flower_pair_1" = "YellowYellow",  # Two yellow flowers
+             "flower_pair_2" = "PurplePlant",  # Purple flower and leafy plant
+             "flower_pair_3" = "PurplePurple",  # Two purple flowers
+             "flower_pair_4" = "PurpleYellow")  # Purple and yellow flowers
+q3_file <- c("soil_pair_1" = "YP_BrownBrown",  # Yellow and purple, brown soil
+             "soil_pair_2" = "YY_BrownBrown",  # Two yellow, brown soil
+             "soil_pair_3" = "PP_BrownYellow",  # Two purple, brown and yellow soil
+             "soil_pair_4" = "YP_YellowBrown")  # Yellow and purple, brown and yellow soil
+q4_file <- c("plant_food_1" = "YY_BB_BottleBottle",  # Same blue food, two yellow flowers
+             "plant_food_2" = "YY_BB_BottleBox",  # Two foods, two yellow flowers
+             "plant_food_3" = "YY_BY_BottleBox",  # Two foods, brown and yellow soil
+             "plant_food_4" = "YP_BB_BottleBox")  # Two foods, yellow and purple flowers
+choice_item <- c("B5-Q2", "B5-Q3", "B5-Q4")
+choice_map <- list("B5-Q2" = q2_file, "B5-Q3" = q3_file, "B5-Q4" = q4_file)
+choice_key <- c("B5-Q2" = "PurpleYellow",
+                "B5-Q3" = "PP_BrownYellow",
+                "B5-Q4" = "YY_BB_BottleBox")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+panel_name <- c("B5-Q2", "B5-Q3", "B5-Q4")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice[[one_item]] <- unname(item_choice[session_key])
+  }
+rest_score <- list("B5-Q2" = total_score - score_mat[, "B5-Q2"],
+                   "B5-Q3" = total_score - score_mat[, "B5-Q3"],
+                   "B5-Q4" = total_score - score_mat[, "B5-Q4"])
+rest_max <- c("B5-Q2" = length(sr_item_order) - 1,
+              "B5-Q3" = length(sr_item_order) - 1,
+              "B5-Q4" = length(sr_item_order) - 1)
+
+op <- par(oma = c(0.4, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  panel_max <- unname(rest_max[one_panel])
+  par(mar = c(4.2, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(4, panel_max), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  one_map <- choice_map[[one_panel]]
+  score_level <- sort(unique(panel_rest[complete_session & panel_rest >= 4]))
+  score_n <- rep(0L, length(score_level))
+  for(e in seq_along(score_level)){
+    score_n[e] <- sum(complete_session & panel_rest %in% score_level[e])
+    }
+  max_n <- max(score_n, 1)
+  point_cex <- 0.45 + 1.35 * sqrt(score_n / max_n)
+  for(a in seq_along(one_map)){
+    choice_name <- unname(one_map[a])
+    choice_prop <- rep(NA_real_, length(score_level))
+    ci_low <- rep(NA_real_, length(score_level))
+    ci_high <- rep(NA_real_, length(score_level))
+    for(e in seq_along(score_level)){
+      in_score <- complete_session & panel_rest %in% score_level[e]
+      n_score <- sum(in_score)
+      n_choice <- sum(session_choice[[one_panel]][in_score] %in% choice_name)
+      choice_prop[e] <- n_choice / n_score
+      ci_pair <- binom.test(n_choice, n_score)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    line_col <- line_other
+    line_lwd <- 1.6
+    if(choice_name %in% choice_key[one_panel]){
+      line_col <- line_key
+      line_lwd <- 2.6
+      }
+    for(e in seq_along(score_level)){
+      if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+        segments(score_level[e], ci_low[e], score_level[e], ci_high[e],
+          col = line_col, lwd = 1)
+        }
+      }
+    lines(score_level, choice_prop, col = line_col, lwd = line_lwd)
+    points(score_level, choice_prop, col = line_col, pch = 19, cex = point_cex)
+    }
+  axis(1, at = seq(4, panel_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+    legend(7, 0.9, col = c(line_key, line_other),
+      legend = c("Correct response", "Distractors"),
+      lwd = c(2.6, 1.6), lty = c(1, 1), pch = c(NA, NA),
+      bty = "n", cex = 1.2, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+# Histogram of the rest score used on each panel.
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  panel_max <- unname(rest_max[one_panel])
+  score_break <- seq(-0.5, panel_max + 0.5, by = 1)
+  score_hist <- hist(panel_rest[complete_session], breaks = score_break, plot = FALSE)
+  hist_keep <- score_hist$mids >= 4
+  par(mar = c(4.2, 3.4, 1.2, 0.8))
+  plot(NA, xlim = c(4, panel_max), ylim = c(0, max(score_hist$counts[hist_keep], 1)),
+    axes = FALSE, ann = FALSE)
+  rect(score_break[-length(score_break)], 0, score_break[-1], score_hist$counts,
+    col = "#4C78A8", border = "black")
+  axis(1, at = seq(4, panel_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+    axis(2, las = 1, line = 0)
+    }
+  mtext("Rest score", side = 1, line = 2.4)
+  if(i == 1){
+    mtext("Sessions", side = 2, line = 2.4)
+    }
+  }
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B5-Q2, B5-Q3, and B5-Q4 choices by rest score, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+```
+
+The next figure repeats the choice-by-score plot with one shared rest score. That rest score is the total test score minus `B5-Q2`, `B5-Q3`, and `B5-Q4`. Each panel still shows the choices on one of those items. The x-axis starts at a rest score of 4. Point area, confidence intervals, and the histogram follow the same rules as the earlier figure.
+
+```{r, sr_b5_q2_q4_choice_by_rest3, fig.width=15, fig.height=8.6, echo=FALSE}
+# Keep sessions with a score on every item, and take the rest score without the three items.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+rest_three <- total_score - score_mat[, "B5-Q2"] - score_mat[, "B5-Q3"] - score_mat[, "B5-Q4"]
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+rest_max <- length(sr_item_order) - 3
+
+# Map each stored picture name to the choice text shown on the item screen.
+q2_file <- c("flower_pair_1" = "YellowYellow",  # Two yellow flowers
+             "flower_pair_2" = "PurplePlant",  # Purple flower and leafy plant
+             "flower_pair_3" = "PurplePurple",  # Two purple flowers
+             "flower_pair_4" = "PurpleYellow")  # Purple and yellow flowers
+q3_file <- c("soil_pair_1" = "YP_BrownBrown",  # Yellow and purple, brown soil
+             "soil_pair_2" = "YY_BrownBrown",  # Two yellow, brown soil
+             "soil_pair_3" = "PP_BrownYellow",  # Two purple, brown and yellow soil
+             "soil_pair_4" = "YP_YellowBrown")  # Yellow and purple, brown and yellow soil
+q4_file <- c("plant_food_1" = "YY_BB_BottleBottle",  # Same blue food, two yellow flowers
+             "plant_food_2" = "YY_BB_BottleBox",  # Two foods, two yellow flowers
+             "plant_food_3" = "YY_BY_BottleBox",  # Two foods, brown and yellow soil
+             "plant_food_4" = "YP_BB_BottleBox")  # Two foods, yellow and purple flowers
+choice_item <- c("B5-Q2", "B5-Q3", "B5-Q4")
+choice_map <- list("B5-Q2" = q2_file, "B5-Q3" = q3_file, "B5-Q4" = q4_file)
+choice_key <- c("B5-Q2" = "PurpleYellow",
+                "B5-Q3" = "PP_BrownYellow",
+                "B5-Q4" = "YY_BB_BottleBox")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+panel_name <- c("B5-Q2", "B5-Q3", "B5-Q4")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice[[one_item]] <- unname(item_choice[session_key])
+  }
+
+op <- par(oma = c(0.4, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  par(mar = c(4.2, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(4, rest_max), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  one_map <- choice_map[[one_panel]]
+  score_level <- sort(unique(rest_three[complete_session & rest_three >= 4]))
+  score_n <- rep(0L, length(score_level))
+  for(e in seq_along(score_level)){
+    score_n[e] <- sum(complete_session & rest_three %in% score_level[e])
+    }
+  max_n <- max(score_n, 1)
+  point_cex <- 0.45 + 1.35 * sqrt(score_n / max_n)
+  for(a in seq_along(one_map)){
+    choice_name <- unname(one_map[a])
+    choice_prop <- rep(NA_real_, length(score_level))
+    ci_low <- rep(NA_real_, length(score_level))
+    ci_high <- rep(NA_real_, length(score_level))
+    for(e in seq_along(score_level)){
+      in_score <- complete_session & rest_three %in% score_level[e]
+      n_score <- sum(in_score)
+      n_choice <- sum(session_choice[[one_panel]][in_score] %in% choice_name)
+      choice_prop[e] <- n_choice / n_score
+      ci_pair <- binom.test(n_choice, n_score)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    line_col <- line_other
+    line_lwd <- 1.6
+    if(choice_name %in% choice_key[one_panel]){
+      line_col <- line_key
+      line_lwd <- 2.6
+      }
+    for(e in seq_along(score_level)){
+      if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+        segments(score_level[e], ci_low[e], score_level[e], ci_high[e],
+          col = line_col, lwd = 1)
+        }
+      }
+    lines(score_level, choice_prop, col = line_col, lwd = line_lwd)
+    points(score_level, choice_prop, col = line_col, pch = 19, cex = point_cex)
+    }
+  axis(1, at = seq(4, rest_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+    legend(7, 0.9, col = c(line_key, line_other),
+      legend = c("Correct response", "Distractors"),
+      lwd = c(2.6, 1.6), lty = c(1, 1), pch = c(NA, NA),
+      bty = "n", cex = 1.2, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+# Histogram of the shared rest score.
+score_break <- seq(-0.5, rest_max + 0.5, by = 1)
+score_hist <- hist(rest_three[complete_session], breaks = score_break, plot = FALSE)
+hist_keep <- score_hist$mids >= 4
+for(i in seq_along(panel_name)){
+  par(mar = c(4.2, 3.4, 1.2, 0.8))
+  plot(NA, xlim = c(4, rest_max), ylim = c(0, max(score_hist$counts[hist_keep], 1)),
+    axes = FALSE, ann = FALSE)
+  rect(score_break[-length(score_break)], 0, score_break[-1], score_hist$counts,
+    col = "#4C78A8", border = "black")
+  axis(1, at = seq(4, rest_max, by = 2), las = 1, line = 0)
+  if(i == 1){
+    axis(2, las = 1, line = 0)
+    }
+  mtext("Rest score", side = 1, line = 2.4)
+  if(i == 1){
+    mtext("Sessions", side = 2, line = 2.4)
+    }
+  }
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B5-Q2, B5-Q3, and B5-Q4 choices by rest score without the three items, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+```
+
+The next figure groups the same sessions into rest-score quintiles. On each panel, the quintiles are formed after removing the item shown on that panel. Each line is the proportion of children in that quintile who chose one answer. The correct choice is drawn in green, and its points are green. The other choices are drawn in black, and their points are black. Point area is larger when more children are in that quintile. The vertical bars are 95% binomial confidence intervals. The bars under `B5-Q3` show how many of these sessions fall in each quintile of the `B5-Q3` rest score.
+
+```{r, sr_b5_q2_q4_choice_by_quintile, fig.width=15, fig.height=8.6, echo=FALSE, results="asis"}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Map each stored picture name to the choice text shown on the item screen.
+q2_file <- c("flower_pair_1" = "YellowYellow",  # Two yellow flowers
+             "flower_pair_2" = "PurplePlant",  # Purple flower and leafy plant
+             "flower_pair_3" = "PurplePurple",  # Two purple flowers
+             "flower_pair_4" = "PurpleYellow")  # Purple and yellow flowers
+q3_file <- c("soil_pair_1" = "YP_BrownBrown",  # Yellow and purple, brown soil
+             "soil_pair_2" = "YY_BrownBrown",  # Two yellow, brown soil
+             "soil_pair_3" = "PP_BrownYellow",  # Two purple, brown and yellow soil
+             "soil_pair_4" = "YP_YellowBrown")  # Yellow and purple, brown and yellow soil
+q4_file <- c("plant_food_1" = "YY_BB_BottleBottle",  # Same blue food, two yellow flowers
+             "plant_food_2" = "YY_BB_BottleBox",  # Two foods, two yellow flowers
+             "plant_food_3" = "YY_BY_BottleBox",  # Two foods, brown and yellow soil
+             "plant_food_4" = "YP_BB_BottleBox")  # Two foods, yellow and purple flowers
+choice_item <- c("B5-Q2", "B5-Q3", "B5-Q4")
+choice_map <- list("B5-Q2" = q2_file, "B5-Q3" = q3_file, "B5-Q4" = q4_file)
+choice_key <- c("B5-Q2" = "PurpleYellow",
+                "B5-Q3" = "PP_BrownYellow",
+                "B5-Q4" = "YY_BB_BottleBox")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+panel_name <- c("B5-Q2", "B5-Q3", "B5-Q4")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice[[one_item]] <- unname(item_choice[session_key])
+  }
+
+# Form quintiles from the rest score used on each panel.
+rest_score <- list("B5-Q2" = total_score - score_mat[, "B5-Q2"],
+                   "B5-Q3" = total_score - score_mat[, "B5-Q3"],
+                   "B5-Q4" = total_score - score_mat[, "B5-Q4"])
+panel_quintile <- list()
+quintile_label <- paste0("Q", 1:5)
+quintile_n_tab <- matrix(NA_integer_, nrow = 5, ncol = length(panel_name))
+quintile_low_tab <- matrix(NA_real_, nrow = 5, ncol = length(panel_name))
+quintile_high_tab <- matrix(NA_real_, nrow = 5, ncol = length(panel_name))
+colnames(quintile_n_tab) <- panel_name
+colnames(quintile_low_tab) <- panel_name
+colnames(quintile_high_tab) <- panel_name
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  panel_rest <- rest_score[[one_panel]]
+  quintile_id <- rep(NA_integer_, length(panel_rest))
+  complete_score <- panel_rest[complete_session]
+  score_cut <- quantile(complete_score, probs = seq(0, 1, by = 0.2), names = FALSE)
+  if(length(unique(score_cut)) == 6){
+    score_cut[1] <- score_cut[1] - 0.01
+    quintile_id[complete_session] <- as.integer(cut(complete_score, breaks = score_cut,
+      include.lowest = TRUE, labels = FALSE))
+    }else{
+    rank_score <- rank(complete_score, ties.method = "first")
+    quintile_id[complete_session] <- as.integer(ceiling(rank_score / length(complete_score) * 5))
+    quintile_id[quintile_id > 5] <- 5L
+    }
+  panel_quintile[[one_panel]] <- quintile_id
+  for(e in 1:5){
+    in_quintile <- complete_session & quintile_id %in% e
+    quintile_n_tab[e, i] <- sum(in_quintile)
+    quintile_low_tab[e, i] <- min(panel_rest[in_quintile])
+    quintile_high_tab[e, i] <- max(panel_rest[in_quintile])
+    }
+  }
+
+op <- par(oma = c(0.6, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  quintile_id <- panel_quintile[[one_panel]]
+  par(mar = c(4.2, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(0.6, 5.4), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  one_map <- choice_map[[one_panel]]
+  quintile_n <- rep(0L, 5)
+  for(e in 1:5){
+    quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+    }
+  max_n <- max(quintile_n)
+  point_cex <- 0.55 + 1.25 * sqrt(quintile_n / max_n)
+  for(a in seq_along(one_map)){
+    choice_name <- unname(one_map[a])
+    choice_prop <- rep(NA_real_, 5)
+    ci_low <- rep(NA_real_, 5)
+    ci_high <- rep(NA_real_, 5)
+    for(e in 1:5){
+      in_quintile <- complete_session & quintile_id %in% e
+      n_quintile <- sum(in_quintile)
+      n_choice <- sum(session_choice[[one_panel]][in_quintile] %in% choice_name)
+      choice_prop[e] <- n_choice / n_quintile
+      ci_pair <- binom.test(n_choice, n_quintile)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    line_col <- line_other
+    line_lwd <- 1.6
+    if(choice_name %in% choice_key[one_panel]){
+      line_col <- line_key
+      line_lwd <- 2.6
+      }
+    for(e in 1:5){
+      if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+        segments(e, ci_low[e], e, ci_high[e], col = line_col, lwd = 1)
+        }
+      }
+    lines(1:5, choice_prop, col = line_col, lwd = line_lwd)
+    points(1:5, choice_prop, col = line_col, pch = 19, cex = point_cex)
+    }
+  axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+  if(i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+    legend(3, 0.9, col = c(line_key, line_other),
+      legend = c("Correct response", "Distractors"),
+      lwd = c(2.6, 1.6), lty = c(1, 1), pch = c(NA, NA),
+      bty = "n", cex = 1.2, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+quintile_id <- panel_quintile[["B5-Q3"]]
+quintile_n <- rep(0L, 5)
+for(e in 1:5){
+  quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+  }
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0.6, 5.4), ylim = c(0, max(quintile_n)),
+  axes = FALSE, ann = FALSE)
+rect(1:5 - 0.35, 0, 1:5 + 0.35, quintile_n,
+  col = "#4C78A8", border = "black")
+axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Rest-score quintile", side = 1, line = 2.4)
+mtext("Sessions", side = 2, line = 2.4)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B5-Q2, B5-Q3, and B5-Q4 choices by rest-score quintile, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+
+# Print one quintile table, with a merged title over each panel.
+n_panel <- length(panel_name)
+cat("<div class=\"sr-index-wrap\">\n")
+cat("<table class=\"sr-index-table sr-quintile-table\">\n")
+cat("<thead>\n<tr>\n")
+cat("<th rowspan=\"2\">Quintile</th>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th colspan=\"3\"", split_attr, ">", panel_name[i], "</th>\n", sep = "")
+  }
+cat("</tr>\n<tr>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th", split_attr, ">N</th>\n", sep = "")
+  cat("<th>Low</th>\n")
+  cat("<th>High</th>\n")
+  }
+cat("</tr>\n</thead>\n<tbody>\n")
+for(e in 1:5){
+  cat("<tr>\n")
+  cat("<td class=\"sr-item-name\">", quintile_label[e], "</td>\n", sep = "")
+  for(i in seq_len(n_panel)){
+    split_attr <- ""
+    if(i > 1){
+      split_attr <- " sr-index-split"
+      }
+    cat("<td class=\"sr-index-num", split_attr, "\">", quintile_n_tab[e, i],
+        "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_low_tab[e, i], "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_high_tab[e, i], "</td>\n", sep = "")
+    }
+  cat("</tr>\n")
+  }
+cat("</tbody>\n</table>\n</div>\n")
+```
+
+The next figure groups the same sessions into quintiles of the shared rest score that leaves out `B5-Q2`, `B5-Q3`, and `B5-Q4`. The earlier quintile figure removes only the item shown on each panel. The bars under `B5-Q3` show how many of these sessions fall in each quintile.
+
+```{r, sr_b5_q2_q4_choice_by_quintile_rest3, fig.width=15, fig.height=8.6, echo=FALSE, results="asis"}
+# Keep sessions with a score on every item, and take the rest score without the three items.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+rest_three <- total_score - score_mat[, "B5-Q2"] - score_mat[, "B5-Q3"] - score_mat[, "B5-Q4"]
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+n_complete <- sum(complete_session)
+
+# Assign complete sessions to rest-score quintiles.
+quintile_id <- rep(NA_integer_, length(rest_three))
+complete_score <- rest_three[complete_session]
+score_cut <- quantile(complete_score, probs = seq(0, 1, by = 0.2), names = FALSE)
+if(length(unique(score_cut)) == 6){
+  score_cut[1] <- score_cut[1] - 0.01
+  quintile_id[complete_session] <- as.integer(cut(complete_score, breaks = score_cut,
+    include.lowest = TRUE, labels = FALSE))
+  }else{
+  rank_score <- rank(complete_score, ties.method = "first")
+  quintile_id[complete_session] <- as.integer(ceiling(rank_score / length(complete_score) * 5))
+  quintile_id[quintile_id > 5] <- 5L
+  }
+quintile_label <- paste0("Q", 1:5)
+quintile_panel <- "B5-Q2, B5-Q3, B5-Q4"
+quintile_n_tab <- matrix(NA_integer_, nrow = 5, ncol = 1)
+quintile_low_tab <- matrix(NA_real_, nrow = 5, ncol = 1)
+quintile_high_tab <- matrix(NA_real_, nrow = 5, ncol = 1)
+colnames(quintile_n_tab) <- quintile_panel
+colnames(quintile_low_tab) <- quintile_panel
+colnames(quintile_high_tab) <- quintile_panel
+for(e in 1:5){
+  in_quintile <- complete_session & quintile_id %in% e
+  quintile_n_tab[e, 1] <- sum(in_quintile)
+  quintile_low_tab[e, 1] <- min(rest_three[in_quintile])
+  quintile_high_tab[e, 1] <- max(rest_three[in_quintile])
+  }
+
+# Map each stored picture name to the choice text shown on the item screen.
+q2_file <- c("flower_pair_1" = "YellowYellow",  # Two yellow flowers
+             "flower_pair_2" = "PurplePlant",  # Purple flower and leafy plant
+             "flower_pair_3" = "PurplePurple",  # Two purple flowers
+             "flower_pair_4" = "PurpleYellow")  # Purple and yellow flowers
+q3_file <- c("soil_pair_1" = "YP_BrownBrown",  # Yellow and purple, brown soil
+             "soil_pair_2" = "YY_BrownBrown",  # Two yellow, brown soil
+             "soil_pair_3" = "PP_BrownYellow",  # Two purple, brown and yellow soil
+             "soil_pair_4" = "YP_YellowBrown")  # Yellow and purple, brown and yellow soil
+q4_file <- c("plant_food_1" = "YY_BB_BottleBottle",  # Same blue food, two yellow flowers
+             "plant_food_2" = "YY_BB_BottleBox",  # Two foods, two yellow flowers
+             "plant_food_3" = "YY_BY_BottleBox",  # Two foods, brown and yellow soil
+             "plant_food_4" = "YP_BB_BottleBox")  # Two foods, yellow and purple flowers
+choice_item <- c("B5-Q2", "B5-Q3", "B5-Q4")
+choice_map <- list("B5-Q2" = q2_file, "B5-Q3" = q3_file, "B5-Q4" = q4_file)
+choice_key <- c("B5-Q2" = "PurpleYellow",
+                "B5-Q3" = "PP_BrownYellow",
+                "B5-Q4" = "YY_BB_BottleBox")
+line_key <- "#2CA02C"
+line_other <- "#222222"
+panel_name <- c("B5-Q2", "B5-Q3", "B5-Q4")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+session_choice <- list()
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice[[one_item]] <- unname(item_choice[session_key])
+  }
+quintile_n <- rep(0L, 5)
+for(e in 1:5){
+  quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+  }
+
+op <- par(oma = c(0.6, 3.0, 3.0, 0.4))
+layout(matrix(c(1, 2, 3, 4, 5, 6), nrow = 2, byrow = TRUE), heights = c(2.5, 1.15))
+for(i in seq_along(panel_name)){
+  one_panel <- panel_name[i]
+  par(mar = c(4.2, 3.4, 1.6, 0.8))
+  plot(NA, xlim = c(0.6, 5.4), ylim = c(0, 1),
+    axes = FALSE, ann = FALSE)
+  abline(h = seq(0.25, 0.75, by = 0.25), col = "#E0E0E0", lwd = 1)
+  one_map <- choice_map[[one_panel]]
+  quintile_n <- rep(0L, 5)
+  for(e in 1:5){
+    quintile_n[e] <- sum(complete_session & quintile_id %in% e)
+    }
+  max_n <- max(quintile_n)
+  point_cex <- 0.55 + 1.25 * sqrt(quintile_n / max_n)
+  for(a in seq_along(one_map)){
+    choice_name <- unname(one_map[a])
+    choice_prop <- rep(NA_real_, 5)
+    ci_low <- rep(NA_real_, 5)
+    ci_high <- rep(NA_real_, 5)
+    for(e in 1:5){
+      in_quintile <- complete_session & quintile_id %in% e
+      n_quintile <- sum(in_quintile)
+      n_choice <- sum(session_choice[[one_panel]][in_quintile] %in% choice_name)
+      choice_prop[e] <- n_choice / n_quintile
+      ci_pair <- binom.test(n_choice, n_quintile)$conf.int
+      ci_low[e] <- ci_pair[1]
+      ci_high[e] <- ci_pair[2]
+      }
+    line_col <- line_other
+    line_lwd <- 1.6
+    if(choice_name %in% choice_key[one_panel]){
+      line_col <- line_key
+      line_lwd <- 2.6
+      }
+    for(e in 1:5){
+      if(is.finite(ci_low[e]) && is.finite(ci_high[e])){
+        segments(e, ci_low[e], e, ci_high[e], col = line_col, lwd = 1)
+        }
+      }
+    lines(1:5, choice_prop, col = line_col, lwd = line_lwd)
+    points(1:5, choice_prop, col = line_col, pch = 19, cex = point_cex)
+    }
+  axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+  if(i == 1){
+    axis(2, at = seq(0, 1, by = 0.25), las = 1, line = 0)
+    legend(3, 0.9, col = c(line_key, line_other),
+      legend = c("Correct response", "Distractors"),
+      lwd = c(2.6, 1.6), lty = c(1, 1), pch = c(NA, NA),
+      bty = "n", cex = 1.2, xjust = 0.5, yjust = 0.5, xpd = NA)
+    }
+  mtext(one_panel, side = 3, line = 0.2, cex = 1)
+  }
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0.6, 5.4), ylim = c(0, max(quintile_n)),
+  axes = FALSE, ann = FALSE)
+rect(1:5 - 0.35, 0, 1:5 + 0.35, quintile_n,
+  col = "#4C78A8", border = "black")
+axis(1, at = 1:5, labels = quintile_label, las = 1, line = 0)
+axis(2, las = 1, line = 0)
+mtext("Rest-score quintile", side = 1, line = 2.4)
+mtext("Sessions", side = 2, line = 2.4)
+par(mar = c(4.2, 3.4, 1.2, 0.8))
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), axes = FALSE, ann = FALSE)
+mtext("Proportion", side = 2, outer = TRUE, line = 0.9)
+mtext(paste0("B5-Q2, B5-Q3, and B5-Q4 choices by rest-score quintile without the three items, sessions with all 22 items (N = ",
+             n_complete, ")"),
+  side = 3, outer = TRUE, line = 1.2, adj = 0)
+par(op)
+layout(1)
+
+# Print one quintile table, with a merged title over each panel.
+n_panel <- length(quintile_panel)
+cat("<div class=\"sr-index-wrap\">\n")
+cat("<table class=\"sr-index-table sr-quintile-table\">\n")
+cat("<thead>\n<tr>\n")
+cat("<th rowspan=\"2\">Quintile</th>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th colspan=\"3\"", split_attr, ">", quintile_panel[i], "</th>\n", sep = "")
+  }
+cat("</tr>\n<tr>\n")
+for(i in seq_len(n_panel)){
+  split_attr <- ""
+  if(i > 1){
+    split_attr <- " class=\"sr-index-split\""
+    }
+  cat("<th", split_attr, ">N</th>\n", sep = "")
+  cat("<th>Low</th>\n")
+  cat("<th>High</th>\n")
+  }
+cat("</tr>\n</thead>\n<tbody>\n")
+for(e in 1:5){
+  cat("<tr>\n")
+  cat("<td class=\"sr-item-name\">", quintile_label[e], "</td>\n", sep = "")
+  for(i in seq_len(n_panel)){
+    split_attr <- ""
+    if(i > 1){
+      split_attr <- " sr-index-split"
+      }
+    cat("<td class=\"sr-index-num", split_attr, "\">", quintile_n_tab[e, i],
+        "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_low_tab[e, i], "</td>\n", sep = "")
+    cat("<td class=\"sr-index-num\">", quintile_high_tab[e, i], "</td>\n", sep = "")
+    }
+  cat("</tr>\n")
+  }
+cat("</tbody>\n</table>\n</div>\n")
+```
+
+The next output fits a multinomial logistic regression for each item. The outcome is the answer choice. The predictor is the total test score minus the mean total score of the sessions in that model. The keyed choice is the reference category. The intercept is the log-odds of that choice, relative to the keyed choice, at the mean total score. A positive coefficient means that choice becomes more likely, relative to the keyed choice, as the total score increases. Below each model, two tables repeat the raw coefficients. The intercept table adds the predicted probability of each choice at the mean total score. The centered total-score table adds the predicted probability of each choice when the total score is one point above that mean.
+
+```{r, sr_b5_q2_q4_choice_multinom, echo=FALSE}
+# Keep sessions with a score on every item, and take the total test score.
+score_mat <- as.matrix(trajectory[, sr_item_order])
+mode(score_mat) <- "numeric"
+complete_session <- complete.cases(score_mat)
+total_score <- rowSums(score_mat)
+session_key <- paste(format_id(trajectory[, "id"]), as.character(trajectory[, "sr_date"]))
+
+# Map each stored picture name to the choice text shown on the item screen.
+q2_file <- c("flower_pair_1" = "YellowYellow",  # Two yellow flowers
+             "flower_pair_2" = "PurplePlant",  # Purple flower and leafy plant
+             "flower_pair_3" = "PurplePurple",  # Two purple flowers
+             "flower_pair_4" = "PurpleYellow")  # Purple and yellow flowers
+q3_file <- c("soil_pair_1" = "YP_BrownBrown",  # Yellow and purple, brown soil
+             "soil_pair_2" = "YY_BrownBrown",  # Two yellow, brown soil
+             "soil_pair_3" = "PP_BrownYellow",  # Two purple, brown and yellow soil
+             "soil_pair_4" = "YP_YellowBrown")  # Yellow and purple, brown and yellow soil
+q4_file <- c("plant_food_1" = "YY_BB_BottleBottle",  # Same blue food, two yellow flowers
+             "plant_food_2" = "YY_BB_BottleBox",  # Two foods, two yellow flowers
+             "plant_food_3" = "YY_BY_BottleBox",  # Two foods, brown and yellow soil
+             "plant_food_4" = "YP_BB_BottleBox")  # Two foods, yellow and purple flowers
+choice_item <- c("B5-Q2", "B5-Q3", "B5-Q4")
+choice_map <- list("B5-Q2" = q2_file, "B5-Q3" = q3_file, "B5-Q4" = q4_file)
+choice_key <- c("B5-Q2" = "PurpleYellow",
+                "B5-Q3" = "PP_BrownYellow",
+                "B5-Q4" = "YY_BB_BottleBox")
+
+# Keep one stored choice per session on each item.
+afc_key <- paste(format_id(afc_long[, "id"]), as.character(afc_long[, "sr_date"]))
+choice_file <- basename(as.character(afc_long[, "scir_afc4_response"]))
+choice_file <- sub("\\.png$", "", choice_file)
+
+for(i in seq_along(choice_item)){
+  one_item <- choice_item[i]
+  one_map <- choice_map[[one_item]]
+  item_hit <- afc_long[, "scir_item_num"] %in% one_item & choice_file %in% names(one_map)
+  item_choice <- stats::setNames(unname(one_map[choice_file[item_hit]]), afc_key[item_hit])
+  session_choice <- unname(item_choice[session_key])
+  choice_level <- c(choice_key[one_item], setdiff(unname(one_map), choice_key[one_item]))
+  choice_factor <- factor(session_choice[complete_session], levels = choice_level)
+  score_mean <- mean(total_score[complete_session])
+  score_predictor <- total_score[complete_session] - score_mean
+  fit_model <- nnet::multinom(choice_factor ~ score_predictor, trace = FALSE)
+  fit_coef <- coef(fit_model)
+  fit_se <- summary(fit_model)$standard.errors
+  reg_tab <- NULL
+  for(a in seq_len(nrow(fit_coef))){
+    for(e in seq_len(ncol(fit_coef))){
+      term_name <- colnames(fit_coef)[e]
+      if(term_name %in% "score_predictor"){
+        term_name <- "Centered total score"
+        }
+      if(term_name %in% "(Intercept)"){
+        term_name <- "Intercept"
+        }
+      coef_value <- fit_coef[a, e]
+      se_value <- fit_se[a, e]
+      z_value <- coef_value / se_value
+      p_value <- 2 * stats::pnorm(-abs(z_value))
+      reg_tab <- rbind(reg_tab, data.frame(
+        Choice = rownames(fit_coef)[a],
+        Term = term_name,
+        Estimate = round(coef_value, 3),
+        SE = round(se_value, 3),
+        z = round(z_value, 3),
+        p = round(p_value, 3),
+        stringsAsFactors = FALSE))
+      }
+    }
+  cat(one_item, "\n", sep = "")
+  cat("Reference choice: ", choice_level[1], "\n", sep = "")
+  cat("N = ", sum(complete_session), "\n", sep = "")
+  cat("Mean total score: ", round(score_mean, 3), "\n\n", sep = "")
+  print(reg_tab, row.names = FALSE)
+  # Predicted probabilities from the intercepts and the score coefficients.
+  intercept_value <- rep(0, length(choice_level))
+  names(intercept_value) <- choice_level
+  score_coef <- rep(0, length(choice_level))
+  names(score_coef) <- choice_level
+  for(a in seq_len(nrow(fit_coef))){
+    choice_name <- rownames(fit_coef)[a]
+    intercept_value[choice_name] <- fit_coef[a, "(Intercept)"]
+    score_coef[choice_name] <- fit_coef[a, "score_predictor"]
+    }
+  exp_mean <- exp(intercept_value)
+  prob_mean <- exp_mean / sum(exp_mean)
+  exp_plus <- exp(intercept_value + score_coef)
+  prob_plus <- exp_plus / sum(exp_plus)
+  intercept_tab <- data.frame(Choice = choice_level,
+                              Estimate = round(as.numeric(intercept_value), 3),
+                              Probability = round(as.numeric(prob_mean), 3),
+                              stringsAsFactors = FALSE)
+  score_tab <- data.frame(Choice = choice_level,
+                          Estimate = round(as.numeric(score_coef), 3),
+                          Probability = round(as.numeric(prob_plus), 3),
+                          stringsAsFactors = FALSE)
+  cat("\nIntercept: estimate and probability at the mean total score\n\n")
+  print(intercept_tab, row.names = FALSE)
+  cat("\nCentered total score: estimate and probability at one point above the mean\n\n")
+  print(score_tab, row.names = FALSE)
+  if(i < length(choice_item)){
+    cat("\n")
+    }
+  }
+```
+
+
 # Correlations
 
 These figures are **tetrachoric correlations** among the 0/1 item scores, drawn with `corrplot`. 
@@ -1612,38 +4760,50 @@ for (grade_name in observed_grades) {
 
 # Reliability
 
-We report reliability looking at the sessions that have a score on every item in the set. The index reported is omega total, a measure of how much of the total-score variance is accounted for by one common factor. A session must have a score on every item in the set. Each `omega_without` row uses those same sessions after the named item is taken out. 
+We report reliability looking at the sessions that have a score on every item in the set. The index reported is omega total, a measure of how much of the total-score variance is accounted for by one common factor. A session must have a score on every item in the set. The tables below show omega total for all kids and for each roster grade. `All items` is omega total for that group. The other rows are omega total after the named item is removed.
 
-**Note:** `B6-Q6-1` is left out of the omega tables below. 
+## All items (22 items)
 
-```{r, sr_reliability, echo=FALSE}
-# Drop B6-Q6-1 from reliability only (wrong-strategy correct answers).
-omega_exclude_items <- c("B6-Q6-1")
-omega_item_order <- setdiff(sr_item_order, omega_exclude_items)
-one_answer_items <- omega_item_order[
-  omega_item_order %in% c(sr_scene_items, sr_afc_items)]
-traj_mat <- as.matrix(trajectory[, omega_item_order, drop = FALSE])
-mode(traj_mat) <- "numeric"
-colnames(traj_mat) <- omega_item_order
-one_mat <- traj_mat[, one_answer_items, drop = FALSE]
+This set uses every item in `sr_item_order`, including `B6-Q6-1` and `B6-Q6-2`.
 
-sr_print_omega(traj_mat, "Full trajectory")
-
-sr_print_omega(one_mat, "Scene and four-choice items")
+```{r, sr_reliability_all_items, echo=FALSE}
+# Score matrix for every item in screen order.
+omega_mat <- as.matrix(trajectory[, sr_item_order, drop = FALSE])
+mode(omega_mat) <- "numeric"
+colnames(omega_mat) <- sr_item_order
 ```
 
-The next tables report the reliability computed within each roster grade. `All items` is omega total for that grade. The other rows are omega total after the named item is removed.
+```{r, sr_reliability_all, code=readLines(here::here("src", "script-routines", "print-omega.R"))}
+```
 
-```{r, sr_reliability_grade, echo=FALSE}
-cat("Full trajectory, omega by grade\n")
-traj_by_grade <- sr_omega_by_grade(traj_mat, grade_label, observed_grades)
-print(traj_by_grade$n, row.names = FALSE)
-cat("\n")
-print(traj_by_grade$omega, row.names = FALSE)
-cat("\nScene and four-choice items, omega by grade\n")
-one_by_grade <- sr_omega_by_grade(one_mat, grade_label, observed_grades)
-print(one_by_grade$n, row.names = FALSE)
-cat("\n")
-print(one_by_grade$omega, row.names = FALSE)
+## B6-Q6-1 and B6-Q6-2 removed (20 items)
+
+This set leaves out `B6-Q6-1` and `B6-Q6-2`.
+
+```{r, sr_reliability_no_q6_items, echo=FALSE}
+# Score matrix after removing B6-Q6-1 and B6-Q6-2.
+q6_drop_order <- setdiff(sr_item_order, c("B6-Q6-1", "B6-Q6-2"))
+omega_mat <- as.matrix(trajectory[, q6_drop_order, drop = FALSE])
+mode(omega_mat) <- "numeric"
+colnames(omega_mat) <- q6_drop_order  
+```
+
+```{r, sr_reliability_no_q6, code=readLines(here::here("src", "script-routines", "print-omega.R"))}
+```
+
+## Select-all removed (17 items)
+
+This set starts from the 20 items above and also leaves out the three select-all items.
+
+```{r, sr_reliability_no_select_items, echo=FALSE}
+# Score matrix after removing the two B6-Q6 items and the select-all items.
+q6_drop_order <- setdiff(sr_item_order, c("B6-Q6-1", "B6-Q6-2"))
+select_drop_order <- setdiff(q6_drop_order, sr_select_items)
+omega_mat <- as.matrix(trajectory[, select_drop_order, drop = FALSE])
+mode(omega_mat) <- "numeric"
+colnames(omega_mat) <- select_drop_order
+```
+
+```{r, sr_reliability_no_select, code=readLines(here::here("src", "script-routines", "print-omega.R"))}
 ```
 
